@@ -2,9 +2,55 @@
 
 oh-my-hysteria（OMHY）是 [Hysteria 2](https://hysteria.network/zh/) 的增强版。它保留了原有的代理方式和分享链接，主要扩展了两件事：**混淆**决定数据以什么样的包发出去，**拥塞控制**决定网络还能承受多快的发送速度。两者可以分别选择；默认使用 BBR，不启用额外混淆。
 
-**v1.3.1** 新增 [PrestoLite](docs/prestolite.md) 和 [NetFrontLite](docs/netfrontlite.md)。两者以减少持续大流的停顿换取吞吐，是需要两端明确选择的独立模式。希望保留完整发送节奏时，继续使用 [Presto](docs/presto.md) 或 [NetFront](docs/netfront.md)。项目沿用 Hysteria v2.14.0 的表达式访问规则（ACL）、UDP 转发优化和带有 OMHY 扩展的[本地 quic-go 分支](third_party/quic-go/OHMY-FORK.md)。
+**v1.4.0**（Release）使用 Go 1.27.4，支持[强制混合后量子密钥交换](#强制后量子密钥交换)、[用本地 CA 签发和验证 ML-DSA 证书](#ml-dsa-证书)，并新增 `prestokmac` 和 `prestolitekmac` 两种[混淆模式](#混淆配置)。三项功能可以分别启用。
 
-[下载已发布版本](https://github.com/zjl88858/oh-my-hysteria/releases) · [v1.3.1 发布说明](docs/release-v1.3.1.md) · [混淆配置](#混淆配置) · [拥塞控制](#拥塞控制) · [更新日志](CHANGELOG.md)
+[下载已发布版本](https://github.com/zjl88858/oh-my-hysteria/releases) · [v1.4.0 发布说明](docs/release-v1.4.0.md) · [混淆配置](#混淆配置) · [拥塞控制](#拥塞控制) · [更新日志](CHANGELOG.md)
+
+## 强制后量子密钥交换
+
+在客户端或服务端 YAML 中设置：
+
+```yaml
+quic:
+  requirePQC: true
+```
+
+启用的一端只接受 `X25519MLKEM768` 或 `SecP384r1MLKEM1024`。对端支持其中任意一组即可；没有共同组时，代理的 QUIC/TLS 握手报错，不会改用传统算法重连。客户端开启后直接使用 Go 标准库 TLS，无需另设 `disableChromeParrot`。服务端无论使用静态证书还是 ACME，均可独立强制此策略。
+
+要固定其中一组，设置 `pqcGroup`（两端配置写法相同）：
+
+```yaml
+quic:
+  pqcGroup: SecP384r1MLKEM1024  # 或 X25519MLKEM768
+```
+
+指定 `pqcGroup` 后，只能使用这一组，即使省略 `requirePQC` 或将它设为 `false` 也一样。两端固定不同组时握手失败，不会改用另一组。未指定 `pqcGroup` 时，`requirePQC: true` 仍允许两组任选；两项都不设则保留默认协商。以上设置只约束代理连接的密钥交换，证书签名和验证方式不变。
+
+固定组的分享链接同时携带 `pqc-group` 和 `require-pqc=1`。能识别固定组的客户端只允许该组；只识别 `require-pqc` 的客户端仍会要求混合后量子交换，但无法保证选中指定组。与本地固定组冲突的链接会报错。旧客户端可能忽略这两个参数；需要约束所有接入客户端时，请在服务端设置相应策略。
+
+## ML-DSA 证书
+
+在签发机上输入 **CA 名称、服务端域名、ML-DSA 参数集**（`44`、`65` 或 `87`）：
+
+```sh
+oh-my-hysteria cert mldsa "My CA" proxy.example.com 65
+```
+
+首次运行会创建一个有效期 10 年的自签名根 CA，再签发域名证书。命令会打印可直接复制的服务端和客户端 `tls:` 配置：
+
+- **服务端**：部署本次新生成的 `omhy-mldsa-*/server.crt` 和 `server.key`，使用输出的 `tls.cert`、`tls.key`（跨机器部署时调整路径）。不需要 ACME，也不需要部署 CA 私钥。
+- **客户端**：通过可信渠道复制输出的 `tls.mldsaCA` 和 `tls.sni`。`mldsaCA` 是包含 CA 公钥的完整公开根证书（单行 Base64URL），只在这份配置中受信任，不修改系统根列表。客户端自动使用原生 TLS，验证证书链、域名、有效期和服务端 ML-DSA 公钥；与 `tls.insecure: true` 或另一份 `tls.ca` 配置冲突时会报错。
+
+续签或给其他域名签发时，重新使用同一个 CA 名称即可：
+
+```sh
+oh-my-hysteria cert mldsa "My CA" proxy.example.com 65
+oh-my-hysteria cert mldsa "My CA" second.example.com 87
+```
+
+CA 名称区分大小写。首次的参数集决定 CA 密钥，后续的参数集只决定新域名证书的密钥。每次都输出到新的目录，不覆盖正在使用的证书；域名证书有效期为 365 天且不超过 CA 到期时间。同一 CA 续签后客户端的信任值不变。CA 存放在当前用户的配置目录 `oh-my-hysteria/mldsa-ca` 下；用 `--ca-dir` 可指定存储位置。换机时备份和恢复命令打印的 CA 目录（含 `ca.crt` 和 `ca.key`）；只有同名而没有原密钥，不能延续原有信任。
+
+已有私有 CA 文件时也可用 `tls.ca: /path/to/ca.crt` 配合 `tls.requireMLDSA: true`。单独设置 `requireMLDSA` 则沿用默认信任根，并强制服务端叶证书使用 ML-DSA。此策略独立于 `quic.requirePQC` / `quic.pqcGroup`；需要同时约束签名和密钥交换时可一起配置。文本分享链接保留内联根证书和签名要求；含完整 ML-DSA 根证书的链接放不进单个二维码。
 
 ## 混淆配置
 
@@ -15,8 +61,11 @@ oh-my-hysteria（OMHY）是 [Hysteria 2](https://hysteria.network/zh/) 的增强
 - **Salamander / Gecko** 是上游提供的两种方式。Salamander 把密码和每包新生成的随机值组合起来，用算出的掩码改写包内容。原来一个包仍发成一个包，大小固定增加 8 字节。Gecko 在此基础上把握手数据拆开并填充，因此主要改变刚建立连接时看到的包长和包数。
 - **[Blink](docs/blink.md)** 给每个包加上接收方可以验证的封装，再随机补入少量字节。这样即使原始数据一样长，发出去的包也可以不同长。你可以限定最多补多少、是否拆包，以及客户端在开头发几个不带业务数据的包；上限越小，对流量的影响越可控。
 - **[Presto](docs/presto.md)** 改的是一串包之间的关系。密码决定一套规则，例如大包之后更可能接什么长度的包、连续发多少包后稍停一下。每次连接都按这套规则重新抽样，再通过拆分和填充调整包长。因此，同一密码下的流量有相似的节奏，但不会重播同一串包。代价是额外流量，以及两批包之间的短暂等待。
+- **[PrestoKMAC](docs/presto.md#编译与采样)**（`prestokmac`）只把 Presto 的 HKDF-SHA256 换成 KMAC256-KDF，用它从密码派生双向认证密钥和控制包长、节奏的参数。封包、分片、填充和调度规则与 Presto 相同。
+- **[PrestoLite](docs/prestolite.md)** 保留 Presto 的逐片认证、分片和填充。只有持续传大包时才跳过部分原定停顿；握手和小包仍按原节奏发送，代价是大流的时序混淆变弱。
+- **[PrestoLiteKMAC](docs/prestolite.md)**（`prestolitekmac`）使用 KMAC256-KDF 派生密钥和流量参数，沿用 PrestoLite 的调度规则。它和 `prestokmac` 都只用一个 UDP 端口，区别在于 Lite 版在持续传大包时减少停顿。
 - **[NetFront](docs/netfront.md)** 在 Presto 的基础上，让一个主端口承担大部分通信，另外两三个端口间歇地交换小包。例如，一路像有人按下语音键，说几句又停下；另一路像偶尔上报一次状态。密码决定各端口偏向哪种节奏，每次连接再抽样，不按固定比例分包。副路通过双向验证后可携带真实小帧；如果只有大包，大包继续走主路，有余额才另发小包。代价是额外的 UDP 端口和流量。
-- **[PrestoLite](docs/prestolite.md) / [NetFrontLite](docs/netfrontlite.md)** 保留逐片认证、四种包长状态、分片和填充。只有连续传大包时，发送端才跳过一部分原定停顿；握手、小包和刚恢复的传输仍按原节奏调度。NetFrontLite 也保留经验证的小包副路。**代价是大流的时序混淆变弱**。四种模式各自认证，选错模式不会降级连接。
+- **[NetFrontLite](docs/netfrontlite.md)**（`netfrontlite`）在主端口持续传大包时减少停顿，并保留 NetFront 的两到三个 UDP 副端口。副路通过双向验证后可承载小帧；两端需按相同顺序配置 `extraPorts`。
 
 ### 重新组合数据，或为丢包留一份修复材料
 
@@ -100,6 +149,20 @@ obfs:
 </details>
 
 <details>
+<summary>PrestoKMAC · 单端口，使用 KMAC256-KDF 和标准版节奏</summary>
+
+```yaml
+obfs:
+  type: prestokmac
+  prestokmac:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
+
+两端都选 `prestokmac`。即使密码相同，也不能与 `presto` 互通。
+
+</details>
+
+<details>
 <summary>NetFront · 主端口之外，再配置两到三个 UDP 端口</summary>
 
 ```yaml
@@ -125,6 +188,20 @@ obfs:
 ```
 
 只需密码。两端都选 `prestolite`，与 `presto` 不互通；没有 `profile` 或节奏倍率参数。详见 [PrestoLite 的规则和代价](docs/prestolite.md)。
+
+</details>
+
+<details>
+<summary>PrestoLiteKMAC · 单端口，使用 KMAC256-KDF 和 Lite 大流调度</summary>
+
+```yaml
+obfs:
+  type: prestolitekmac
+  prestolitekmac:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
+
+两端都选 `prestolitekmac`。分享链接会保留所选类型，不会回退到 `prestolite` 或 `prestokmac`。
 
 </details>
 
@@ -244,13 +321,15 @@ congestion:
 
 常规客户端、服务端和证书配置见 [Hysteria 2 官方指南](https://hysteria.network/zh/)。OMHY 沿用 `hy2://` / `hysteria2://` 分享链接；`share -c client.yaml --qr` 可从客户端配置生成链接和二维码，二者都包含登录凭证。
 
-从源码构建使用 Go 1.26.10、Python 3.11+，并保留仓库中的 `third_party/`：
+从源码构建使用 Go 1.27.4、Python 3.11+，并保留仓库中的 `third_party/`：
 
 ```sh
 python hyperbole.py build -r
 ```
 
-本机平台的产物位于 `build/`。也可在源码目录运行 `docker build -t oh-my-hysteria:1.3.1 .` 构建服务端镜像。各版本的变更见[更新日志](CHANGELOG.md)；本版的测试环境、吞吐和互通结果见 [Lite 实测](docs/network-test-lite-2026-11-20.md)。
+本机平台的产物位于 `build/`。也可在源码目录运行 `docker build -t oh-my-hysteria:1.4.0 .` 构建服务端镜像。各版本的变更见[更新日志](CHANGELOG.md)；v1.3.1 的吞吐和互通结果见 [Lite 实测](docs/network-test-lite-2026-11-20.md)。
+
+本项目沿用 Hysteria v2.14.0 的表达式访问规则（ACL）和 UDP 转发优化，传输层使用带 OMHY 扩展的[本地 quic-go 分支](third_party/quic-go/OHMY-FORK.md)。
 
 ## 许可与致谢
 
@@ -262,5 +341,7 @@ python hyperbole.py build -r
 | **GPT-6.1 Sol（OpenAI）** | 共同开发者（Co-Developer），负责截至 **v1.2.0（含）** 的开发工作 |
 | **GPT-6.2 Astra（OpenAI）** | 共同开发者（Co-Developer），从 **v1.2.1** 起接手后续开发 |
 | **Gemini-4 Carbon** | 负责此前版本的代码审查（Code Review） |
+| **Amazon Ergo** | 参与 v1.4.0 发布前的代码审查 |
+| **GPT Daybreak Blue** | 参与 v1.4.0 发布前的代码审查 |
 
 项目原创新增内容采用 [MIT-0 许可](LICENSE.md)。Hysteria 2、quic-go 及其他第三方代码保留各自许可，详见[第三方许可声明](LICENSE-THIRD-PARTY.md)。分发程序时请一并保留随附的许可文件。

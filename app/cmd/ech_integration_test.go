@@ -80,7 +80,7 @@ func TestECHCommandHysteriaIntegration(t *testing.T) {
 					if disableParrot {
 						require.Equal(t, input != "", info.ECHAccepted)
 					}
-					assertECHProxyTraffic(t, c)
+					assertProxyTraffic(t, c)
 					require.NoError(t, c.Close())
 				}
 
@@ -109,7 +109,7 @@ func TestECHCommandHysteriaIntegration(t *testing.T) {
 	}
 }
 
-func assertECHProxyTraffic(t *testing.T, c client.Client) {
+func assertProxyTraffic(t *testing.T, c client.Client) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

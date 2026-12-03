@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/client"
 
 	"github.com/spf13/viper"
@@ -54,22 +55,26 @@ func TestClientConfig(t *testing.T) {
 				MinPacketSize: 100,
 				MaxPacketSize: 1200,
 			},
-			Blink:        blinkConfigFixture(),
-			Presto:       configObfsPresto{Password: "presto-config-fixture-test-only-secret"},
-			PrestoLite:   configObfsPresto{Password: "prestolite-config-fixture-test-only-secret"},
-			NetFront:     configObfsNetFront{Password: "netfront-config-fixture-test-only-secret", ExtraPorts: []int{4011, 4012}},
-			NetFrontLite: configObfsNetFront{Password: "netfrontlite-config-fixture-test-only-secret", ExtraPorts: []int{4032, 4031, 4033}},
-			Servo:        configObfsServo{Password: "servo-config-fixture-test-only-secret"},
-			Tasman:       configObfsTasman{Password: "tasman-config-fixture-test-only-secret"},
-			Mariner:      configObfsMariner{Password: "mariner-config-fixture-test-only-secret"},
-			Trident:      configObfsTrident{Password: "trident-config-fixture-test-only-secret"},
-			Carakan:      configObfsCarakan{Password: "carakan-config-fixture-test-only-secret", TargetEntropy: carakanEntropyPointer(4.5)},
+			Blink:          blinkConfigFixture(),
+			Presto:         configObfsPresto{Password: "presto-config-fixture-test-only-secret"},
+			PrestoLite:     configObfsPresto{Password: "prestolite-config-fixture-test-only-secret"},
+			PrestoKMAC:     configObfsPresto{Password: "prestokmac-config-fixture-test-only-secret"},
+			PrestoLiteKMAC: configObfsPresto{Password: "prestolitekmac-config-fixture-test-only-secret"},
+			NetFront:       configObfsNetFront{Password: "netfront-config-fixture-test-only-secret", ExtraPorts: []int{4011, 4012}},
+			NetFrontLite:   configObfsNetFront{Password: "netfrontlite-config-fixture-test-only-secret", ExtraPorts: []int{4032, 4031, 4033}},
+			Servo:          configObfsServo{Password: "servo-config-fixture-test-only-secret"},
+			Tasman:         configObfsTasman{Password: "tasman-config-fixture-test-only-secret"},
+			Mariner:        configObfsMariner{Password: "mariner-config-fixture-test-only-secret"},
+			Trident:        configObfsTrident{Password: "trident-config-fixture-test-only-secret"},
+			Carakan:        configObfsCarakan{Password: "carakan-config-fixture-test-only-secret", TargetEntropy: carakanEntropyPointer(4.5)},
 		},
 		TLS: clientConfigTLS{
 			SNI:               "another.example.com",
 			Insecure:          true,
 			PinSHA256:         "114515DEADBEEF",
 			CA:                "custom_ca.crt",
+			MLDSACA:           "inline-ca-fixture",
+			RequireMLDSA:      true,
 			ClientCertificate: "client.crt",
 			ClientKey:         "client.key",
 			ECH:               "AEv+DQBHAAAgACB3rc0Q",
@@ -83,6 +88,8 @@ func TestClientConfig(t *testing.T) {
 			KeepAlivePeriod:             4 * time.Second,
 			DisablePathMTUDiscovery:     true,
 			DisableChromeParrot:         true,
+			RequirePQC:                  true,
+			PQCGroup:                    "X25519MLKEM768",
 			Sockopts: clientConfigQUICSockopts{
 				BindInterface:       stringRef("eth0"),
 				FirewallMark:        uint32Ref(1234),
@@ -232,6 +239,14 @@ func TestClientConfigURI(t *testing.T) {
 			},
 		},
 		{
+			uri:   "hysteria2://localhost/?require-pqc=1",
+			uriOK: true,
+			config: &clientConfig{
+				Server: "localhost",
+				QUIC:   clientConfigQUIC{RequirePQC: true},
+			},
+		},
+		{
 			uri:    "invalid.bs",
 			uriOK:  false,
 			config: nil,
@@ -246,14 +261,65 @@ func TestClientConfigURI(t *testing.T) {
 		t.Run(test.uri, func(t *testing.T) {
 			// Test parseURI
 			nc := &clientConfig{Server: test.uri}
-			assert.Equal(t, nc.parseURI(), test.uriOK)
+			err := nc.parseURI()
 			if test.uriOK {
+				require.NoError(t, err)
 				assert.Equal(t, nc, test.config)
+			} else {
+				assert.Error(t, err)
 			}
 			// Test URI generation
 			if test.config != nil {
 				assert.Equal(t, test.config.URI(), test.uri)
 			}
+		})
+	}
+}
+
+func TestShareURICannotRelaxPQC(t *testing.T) {
+	for _, query := range []string{"", "require-pqc=0", "require-pqc=true"} {
+		c := &clientConfig{Server: "hy2://127.0.0.1/?" + query, QUIC: clientConfigQUIC{RequirePQC: true}}
+		config, err := c.Config()
+		if assert.NoError(t, err) {
+			assert.True(t, config.QUICConfig.RequirePQC)
+		}
+	}
+	for _, query := range []string{"require-pqc=", "require-pqc=typo", "require-pqc=%zz", "require-pqc=0&require-pqc=1"} {
+		c := &clientConfig{Server: "hy2://127.0.0.1/?" + query}
+		_, err := c.Config()
+		assert.ErrorContains(t, err, "invalid Hysteria share URI")
+	}
+}
+
+func TestShareURISecurityErrors(t *testing.T) {
+	const secret = "example-credential"
+	const uri = "hy2://user:" + secret + "@unresolved.invalid/?"
+	for _, tc := range []struct {
+		query string
+		tls   clientConfigTLS
+		quic  clientConfigQUIC
+		want  string
+	}{
+		{"pqc-group=SecP384r1MLKEM1024", clientConfigTLS{}, clientConfigQUIC{PQCGroup: "X25519MLKEM768"}, "pqc-group conflicts with local quic.pqcGroup"},
+		{"pqc-group=", clientConfigTLS{}, clientConfigQUIC{}, "pqc-group must have exactly one non-empty value"},
+		{"pqc-group=X25519", clientConfigTLS{}, clientConfigQUIC{}, "quic.pqcGroup"},
+		{"mldsa-ca=", clientConfigTLS{}, clientConfigQUIC{}, "mldsa-ca must have exactly one non-empty value"},
+		{"mldsa-ca=a&mldsa-ca=b", clientConfigTLS{}, clientConfigQUIC{}, "mldsa-ca must have exactly one non-empty value"},
+		{"mldsa-ca=a", clientConfigTLS{CA: "roots.pem"}, clientConfigQUIC{}, "mldsa-ca conflicts with local tls.ca"},
+		{"mldsa-ca=a", clientConfigTLS{RequireMLDSA: true}, clientConfigQUIC{}, "mldsa-ca cannot replace the local trust roots"},
+		{"mldsa-ca=a", clientConfigTLS{MLDSACA: "b"}, clientConfigQUIC{}, "mldsa-ca conflicts with local tls.mldsaCA"},
+		{"mldsa-ca=!", clientConfigTLS{}, clientConfigQUIC{}, "tls.mldsaCA"},
+		{"mldsa-ca=a&require-pqc=oops", clientConfigTLS{}, clientConfigQUIC{}, "require-pqc must be a boolean"},
+		{"require-mldsa=1&require-mldsa=0", clientConfigTLS{}, clientConfigQUIC{}, "require-mldsa must occur only once"},
+		{"mldsa-ca=%zz", clientConfigTLS{}, clientConfigQUIC{}, "malformed query string"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			cfg := clientConfig{Server: uri + tc.query, Auth: "local", TLS: tc.tls, QUIC: tc.quic}
+			before := cfg
+			_, err := cfg.Config()
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), secret)
+			require.Equal(t, before, cfg, "a failed import must not alter local settings or consume the URI")
 		})
 	}
 }

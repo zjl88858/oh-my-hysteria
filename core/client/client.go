@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
@@ -80,6 +81,18 @@ func (c *clientImpl) connect() (*HandshakeInfo, error) {
 		RootCAs:                        c.config.TLSConfig.RootCAs,
 		GetClientCertificate:           c.config.TLSConfig.GetClientCertificate,
 		EncryptedClientHelloConfigList: c.config.TLSConfig.ECHConfigList,
+		CurvePreferences:               c.config.QUICConfig.PQCGroup.CurvePreferences(c.config.QUICConfig.RequirePQC),
+	}
+	if c.config.TLSConfig.RequireMLDSA {
+		// Runs after chain, hostname and optional leaf pin verification, including
+		// on resumed sessions. The leaf public key determines CertificateVerify;
+		// its issuer's signature algorithm does not.
+		tlsConfig.VerifyConnection = func(state tls.ConnectionState) error {
+			if len(state.VerifiedChains) == 0 || state.VerifiedChains[0][0].PublicKeyAlgorithm != x509.MLDSA {
+				return errors.New("TLS requires an ML-DSA server public key in a verified chain")
+			}
+			return nil
+		}
 	}
 	quicConfig := &quic.Config{
 		InitialStreamReceiveWindow:     c.config.QUICConfig.InitialStreamReceiveWindow,
@@ -93,7 +106,7 @@ func (c *clientImpl) connect() (*HandshakeInfo, error) {
 		MaxDatagramFrameSize:           protocol.MaxDatagramFrameSize,
 		OmitMaxDatagramFrameSize:       true,
 		DisablePathManager:             true,
-		ChromeParrot:                   !c.config.QUICConfig.DisableChromeParrot,
+		ChromeParrot:                   !c.config.QUICConfig.DisableChromeParrot && len(tlsConfig.CurvePreferences) == 0 && !c.config.TLSConfig.RequireMLDSA,
 	}
 	framed := pmtud.ApplyPacketConnLimit(pktConn, quicConfig)
 	tr := &quic.Transport{Conn: pktConn, DisableGSO: c.config.QUICConfig.DisableGSO || framed}

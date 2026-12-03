@@ -15,6 +15,8 @@ obfs:
 
 `password` 是唯一选项，32～1024 个 UTF-8 字节，使用与代理 `auth` 不同的随机秘密。使用固定 UDP 端口，保持正常 TLS 校验和两端时钟同步。分享链接用 `obfs=prestolite`、`obfs-password`。`presto`、`prestolite`、`netfront`、`netfrontlite` 是四种不同类型，同一密码也不能跨类型连接；没有自动协商、回退或 `profile: lite` 配置。
 
+`prestolitekmac` 使用相同的 Lite 策略，仅把双向密钥和语法参数的派生换为 KMAC256-KDF。使用时把 YAML 中的 `type` 值和同名密码段都改为 `prestolitekmac`；两端必须一致。派生输入和标签见 [Presto 协议说明](presto.md#编译与采样)。
+
 ## 何时减少等待
 
 对每个发送会话、每个方向单独判断：

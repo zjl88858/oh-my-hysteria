@@ -12,14 +12,10 @@ type configObfsPresto struct {
 	Password string `mapstructure:"password"`
 }
 
-func (c configObfsPresto) options(server bool) obfs.PrestoOptions {
-	return obfs.PrestoOptions{Password: []byte(c.Password), Server: server}
-}
-
-func wrapPrestoLiteConfig(conn net.PacketConn, c configObfsPresto, server bool) (net.PacketConn, error) {
-	w, err := obfs.WrapPacketConnPrestoLite(conn, c.options(server))
+func (c configObfsPresto) wrap(conn net.PacketConn, server bool, kind string, wrap func(net.PacketConn, obfs.PrestoOptions) (net.PacketConn, error)) (net.PacketConn, error) {
+	w, err := wrap(conn, obfs.PrestoOptions{Password: []byte(c.Password), Server: server})
 	if err != nil {
-		return nil, configError{Field: "obfs.prestolite", Err: err}
+		return nil, configError{Field: "obfs." + kind, Err: err}
 	}
 	return w, nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/zjl88858/oh-my-hysteria/core/v2/internal/congestion"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/internal/pmtud"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/internal/utils"
+	"github.com/zjl88858/oh-my-hysteria/core/v2/pqc"
 )
 
 const (
@@ -144,6 +145,8 @@ type QUICConfig struct {
 	DisablePathMTUDiscovery        bool // The server may still override this to true on unsupported platforms.
 	DisableGSO                     bool
 	DisableStatelessReset          bool
+	RequirePQC                     bool      // Only accept hybrid ML-KEM key exchange on the QUIC listener.
+	PQCGroup                       pqc.Group // If set, only this group is allowed, regardless of RequirePQC.
 }
 
 type CongestionConfig struct {

@@ -38,6 +38,7 @@ import (
 	"github.com/zjl88858/oh-my-hysteria/app/v2/internal/url"
 	"github.com/zjl88858/oh-my-hysteria/app/v2/internal/utils"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/client"
+	"github.com/zjl88858/oh-my-hysteria/core/v2/pqc"
 	"github.com/zjl88858/oh-my-hysteria/extras/v2/correctnet"
 	"github.com/zjl88858/oh-my-hysteria/extras/v2/obfs"
 	"github.com/zjl88858/oh-my-hysteria/extras/v2/realm"
@@ -146,19 +147,21 @@ type clientConfigObfsGecko struct {
 }
 
 type clientConfigObfs struct {
-	Type         string                     `mapstructure:"type"`
-	Salamander   clientConfigObfsSalamander `mapstructure:"salamander"`
-	Gecko        clientConfigObfsGecko      `mapstructure:"gecko"`
-	Blink        configObfsBlink            `mapstructure:"blink"`
-	Presto       configObfsPresto           `mapstructure:"presto"`
-	PrestoLite   configObfsPresto           `mapstructure:"prestolite"`
-	NetFront     configObfsNetFront         `mapstructure:"netfront"`
-	NetFrontLite configObfsNetFront         `mapstructure:"netfrontlite"`
-	Trident      configObfsTrident          `mapstructure:"trident"`
-	Carakan      configObfsCarakan          `mapstructure:"carakan"`
-	Servo        configObfsServo            `mapstructure:"servo"`
-	Tasman       configObfsTasman           `mapstructure:"tasman"`
-	Mariner      configObfsMariner          `mapstructure:"mariner"`
+	Type           string                     `mapstructure:"type"`
+	Salamander     clientConfigObfsSalamander `mapstructure:"salamander"`
+	Gecko          clientConfigObfsGecko      `mapstructure:"gecko"`
+	Blink          configObfsBlink            `mapstructure:"blink"`
+	Presto         configObfsPresto           `mapstructure:"presto"`
+	PrestoLite     configObfsPresto           `mapstructure:"prestolite"`
+	PrestoKMAC     configObfsPresto           `mapstructure:"prestokmac"`
+	PrestoLiteKMAC configObfsPresto           `mapstructure:"prestolitekmac"`
+	NetFront       configObfsNetFront         `mapstructure:"netfront"`
+	NetFrontLite   configObfsNetFront         `mapstructure:"netfrontlite"`
+	Trident        configObfsTrident          `mapstructure:"trident"`
+	Carakan        configObfsCarakan          `mapstructure:"carakan"`
+	Servo          configObfsServo            `mapstructure:"servo"`
+	Tasman         configObfsTasman           `mapstructure:"tasman"`
+	Mariner        configObfsMariner          `mapstructure:"mariner"`
 }
 
 type clientConfigTLS struct {
@@ -166,6 +169,8 @@ type clientConfigTLS struct {
 	Insecure          bool   `mapstructure:"insecure"`
 	PinSHA256         string `mapstructure:"pinSHA256"`
 	CA                string `mapstructure:"ca"`
+	MLDSACA           string `mapstructure:"mldsaCA"`
+	RequireMLDSA      bool   `mapstructure:"requireMLDSA"`
 	ClientCertificate string `mapstructure:"clientCertificate"`
 	ClientKey         string `mapstructure:"clientKey"`
 	ECH               string `mapstructure:"ech"`
@@ -180,6 +185,8 @@ type clientConfigQUIC struct {
 	KeepAlivePeriod             time.Duration            `mapstructure:"keepAlivePeriod"`
 	DisablePathMTUDiscovery     bool                     `mapstructure:"disablePathMTUDiscovery"`
 	DisableChromeParrot         bool                     `mapstructure:"disableChromeParrot"`
+	RequirePQC                  bool                     `mapstructure:"requirePQC"`
+	PQCGroup                    string                   `mapstructure:"pqcGroup"`
 	Sockopts                    clientConfigQUICSockopts `mapstructure:"sockopts"`
 }
 
@@ -310,11 +317,11 @@ func (c *clientConfig) fillConnFactory(hyConfig *client.Config) error {
 	if strings.EqualFold(c.Obfs.Type, "blink") && hyConfig.ServerAddr != nil && hyConfig.ServerAddr.Network() == "udphop" {
 		return configError{Field: "obfs.blink", Err: errors.New("Blink does not support port hopping")}
 	}
-	if strings.EqualFold(c.Obfs.Type, "presto") && hyConfig.ServerAddr != nil && hyConfig.ServerAddr.Network() == "udphop" {
-		return configError{Field: "obfs.presto", Err: errors.New("Presto does not support port hopping")}
-	}
-	if strings.EqualFold(c.Obfs.Type, "prestolite") && hyConfig.ServerAddr != nil && hyConfig.ServerAddr.Network() == "udphop" {
-		return configError{Field: "obfs.prestolite", Err: errors.New("PrestoLite does not support port hopping")}
+	if hyConfig.ServerAddr != nil && hyConfig.ServerAddr.Network() == "udphop" {
+		switch kind := strings.ToLower(c.Obfs.Type); kind {
+		case "presto", "prestolite", "prestokmac", "prestolitekmac":
+			return configError{Field: "obfs." + kind, Err: errors.New("does not support port hopping")}
+		}
 	}
 	so, err := c.socketOptions()
 	if err != nil {
@@ -384,7 +391,7 @@ func (c *clientConfig) socketOptions() (*sockopts.SocketOptions, error) {
 }
 
 func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
-	switch strings.ToLower(c.Obfs.Type) {
+	switch kind := strings.ToLower(c.Obfs.Type); kind {
 	case "mariner":
 		return wrapMarinerConfig(conn, c.Obfs.Mariner, false)
 	case "tasman":
@@ -404,13 +411,13 @@ func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 		}
 		return wrapped, nil
 	case "prestolite":
-		return wrapPrestoLiteConfig(conn, c.Obfs.PrestoLite, false)
+		return c.Obfs.PrestoLite.wrap(conn, false, kind, obfs.WrapPacketConnPrestoLite)
 	case "presto":
-		wrapped, err := obfs.WrapPacketConnPresto(conn, c.Obfs.Presto.options(false))
-		if err != nil {
-			return nil, configError{Field: "obfs.presto", Err: err}
-		}
-		return wrapped, nil
+		return c.Obfs.Presto.wrap(conn, false, kind, obfs.WrapPacketConnPresto)
+	case "prestokmac":
+		return c.Obfs.PrestoKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoKMAC)
+	case "prestolitekmac":
+		return c.Obfs.PrestoLiteKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoLiteKMAC)
 	case "blink":
 		wrapped, err := obfs.WrapPacketConnBlink(conn, c.Obfs.Blink.options(false))
 		if err != nil {
@@ -469,6 +476,10 @@ func (c *clientConfig) fillTLSConfig(hyConfig *client.Config) error {
 		hyConfig.TLSConfig.ServerName = c.TLS.SNI
 	}
 	hyConfig.TLSConfig.InsecureSkipVerify = c.TLS.Insecure
+	hyConfig.TLSConfig.RequireMLDSA = c.TLS.RequireMLDSA || c.TLS.MLDSACA != ""
+	if hyConfig.TLSConfig.RequireMLDSA && c.TLS.Insecure {
+		return configError{Field: "tls.insecure", Err: errors.New("ML-DSA authentication requires certificate verification")}
+	}
 	if c.TLS.PinSHA256 != "" {
 		nHash := normalizeCertHash(c.TLS.PinSHA256)
 		hyConfig.TLSConfig.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
@@ -482,7 +493,22 @@ func (c *clientConfig) fillTLSConfig(hyConfig *client.Config) error {
 			return errors.New("no certificate matches the pinned hash")
 		}
 	}
-	if c.TLS.CA != "" {
+	if c.TLS.MLDSACA != "" {
+		if c.TLS.CA != "" {
+			return configError{Field: "tls.mldsaCA", Err: errors.New("choose either mldsaCA or ca")}
+		}
+		der, err := base64.RawURLEncoding.DecodeString(c.TLS.MLDSACA)
+		if err != nil {
+			return configError{Field: "tls.mldsaCA", Err: errors.New("expected the base64url CA certificate printed by cert mldsa")}
+		}
+		ca, err := parseMLDSACA(der)
+		if err != nil {
+			return configError{Field: "tls.mldsaCA", Err: err}
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(ca)
+		hyConfig.TLSConfig.RootCAs = roots
+	} else if c.TLS.CA != "" {
 		ca, err := os.ReadFile(c.TLS.CA)
 		if err != nil {
 			return configError{Field: "tls.ca", Err: err}
@@ -533,13 +559,17 @@ func (c *clientConfig) validateMimic() error {
 		return nil
 	}
 	view := *c
-	view.parseURI()
+	if scheme, _, ok := strings.Cut(view.Server, "://"); ok && (strings.EqualFold(scheme, "hysteria2") || strings.EqualFold(scheme, "hy2")) {
+		if err := view.parseURI(); err != nil {
+			return configError{Field: "server", Err: fmt.Errorf("invalid Hysteria share URI: %w", err)}
+		}
+	}
 	if nf, ok := view.Obfs.netfrontMode(); ok {
 		return nf.configError(errNetfrontTransport)
 	}
 	// Mimic matches traffic by a single ip:port. Port hopping moves the server
 	// port over a range, which would need one filter per port.
-	_, port, _ := parseServerAddrString(c.Server)
+	_, port, _ := parseServerAddrString(view.Server)
 	if isPortHoppingPort(port) {
 		return configError{Field: "mimic", Err: errors.New("cannot be used with port hopping")}
 	}
@@ -547,6 +577,10 @@ func (c *clientConfig) validateMimic() error {
 }
 
 func (c *clientConfig) fillQUICConfig(hyConfig *client.Config) error {
+	group, err := pqc.ParseGroup(c.QUIC.PQCGroup)
+	if err != nil {
+		return configError{Field: "quic.pqcGroup", Err: err}
+	}
 	hyConfig.QUICConfig = client.QUICConfig{
 		InitialStreamReceiveWindow:     c.QUIC.InitStreamReceiveWindow,
 		MaxStreamReceiveWindow:         c.QUIC.MaxStreamReceiveWindow,
@@ -556,6 +590,8 @@ func (c *clientConfig) fillQUICConfig(hyConfig *client.Config) error {
 		KeepAlivePeriod:                c.QUIC.KeepAlivePeriod,
 		DisablePathMTUDiscovery:        c.QUIC.DisablePathMTUDiscovery,
 		DisableChromeParrot:            c.QUIC.DisableChromeParrot,
+		RequirePQC:                     c.QUIC.RequirePQC,
+		PQCGroup:                       group,
 		// Mimic rewrites packets after they leave the socket, which corrupts
 		// every segment but the first of a GSO batch.
 		DisableGSO: c.Mimic.Enabled,
@@ -625,6 +661,7 @@ func (c *clientConfig) fillFastOpen(hyConfig *client.Config) error {
 // - TLS SNI
 // - TLS insecure
 // - TLS pinned SHA256 hash (normalized)
+// - required hybrid QUIC key exchange
 func (c *clientConfig) URI() string {
 	q := url.Values{}
 	switch strings.ToLower(c.Obfs.Type) {
@@ -654,6 +691,12 @@ func (c *clientConfig) URI() string {
 	case "prestolite":
 		q.Set("obfs", "prestolite")
 		q.Set("obfs-password", c.Obfs.PrestoLite.Password)
+	case "prestokmac":
+		q.Set("obfs", "prestokmac")
+		q.Set("obfs-password", c.Obfs.PrestoKMAC.Password)
+	case "prestolitekmac":
+		q.Set("obfs", "prestolitekmac")
+		q.Set("obfs-password", c.Obfs.PrestoLiteKMAC.Password)
 	case "trident":
 		q.Set("obfs", "trident")
 		q.Set("obfs-password", c.Obfs.Trident.Password)
@@ -685,6 +728,20 @@ func (c *clientConfig) URI() string {
 	if c.TLS.Insecure {
 		q.Set("insecure", "1")
 	}
+	if c.TLS.MLDSACA != "" {
+		q.Set("mldsa-ca", c.TLS.MLDSACA)
+	}
+	if c.TLS.RequireMLDSA || c.TLS.MLDSACA != "" {
+		q.Set("require-mldsa", "1")
+	}
+	if c.QUIC.RequirePQC || c.QUIC.PQCGroup != "" {
+		// A client that recognizes require-pqc but ignores pqc-group can
+		// still enforce hybrid key exchange, though it cannot enforce the pin.
+		q.Set("require-pqc", "1")
+	}
+	if c.QUIC.PQCGroup != "" {
+		q.Set("pqc-group", c.QUIC.PQCGroup)
+	}
 	if c.TLS.PinSHA256 != "" {
 		q.Set("pinSHA256", normalizeCertHash(c.TLS.PinSHA256))
 	}
@@ -715,18 +772,78 @@ func (c *clientConfig) URI() string {
 	return u.String()
 }
 
-// parseURI tries to parse the server address field as a URI,
-// and fills the config with the information contained in the URI.
-// Returns whether the server address field is a valid URI.
-// This allows a user to use put a URI as the server address and
-// omit the fields that are already contained in the URI.
-func (c *clientConfig) parseURI() bool {
+func shareURIRequirement(q url.Values, name string) (bool, error) {
+	values, ok := q[name]
+	if !ok {
+		return false, nil
+	}
+	if len(values) != 1 {
+		return false, fmt.Errorf("%s must occur only once", name)
+	}
+	required, err := strconv.ParseBool(values[0])
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean (for example, 1 or 0)", name)
+	}
+	return required, nil
+}
+
+// parseURI applies a Hysteria share URI to the config. Diagnostics must not
+// include the URI or its values, which can contain credentials.
+func (c *clientConfig) parseURI() error {
 	u, err := url.Parse(c.Server)
 	if err != nil {
-		return false
+		return errors.New("malformed URI")
 	}
 	if u.Scheme != "hysteria2" && u.Scheme != "hy2" {
-		return false
+		return errors.New("expected hysteria2:// or hy2://")
+	}
+	if u.Hostname() == "" {
+		return errors.New("missing server host")
+	}
+	// URL.Query silently drops malformed values, including security options.
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return errors.New("malformed query string")
+	}
+	requireMLDSA, err := shareURIRequirement(q, "require-mldsa")
+	if err != nil {
+		return err
+	}
+	requirePQC, err := shareURIRequirement(q, "require-pqc")
+	if err != nil {
+		return err
+	}
+	group := q.Get("pqc-group")
+	if q.Has("pqc-group") {
+		if len(q["pqc-group"]) != 1 || group == "" {
+			return errors.New("pqc-group must have exactly one non-empty value")
+		}
+		if c.QUIC.PQCGroup != "" && !strings.EqualFold(c.QUIC.PQCGroup, group) {
+			return errors.New("pqc-group conflicts with local quic.pqcGroup")
+		}
+	}
+	if values, ok := q["mldsa-ca"]; ok {
+		if len(values) != 1 || values[0] == "" {
+			return errors.New("mldsa-ca must have exactly one non-empty value")
+		}
+		if c.TLS.CA != "" {
+			return errors.New("mldsa-ca conflicts with local tls.ca")
+		}
+		// Explicit strict mode without an inline anchor uses the local trust
+		// store; a URI must not substitute its own private CA for that store.
+		if c.TLS.RequireMLDSA && c.TLS.MLDSACA == "" {
+			return errors.New("mldsa-ca cannot replace the local trust roots selected by tls.requireMLDSA")
+		}
+		if c.TLS.MLDSACA != "" && c.TLS.MLDSACA != values[0] {
+			return errors.New("mldsa-ca conflicts with local tls.mldsaCA")
+		}
+		c.TLS.MLDSACA = values[0]
+	}
+	// A share URI can tighten, but cannot relax, local policy.
+	c.TLS.RequireMLDSA = c.TLS.RequireMLDSA || requireMLDSA
+	c.QUIC.RequirePQC = c.QUIC.RequirePQC || requirePQC
+	if group != "" {
+		c.QUIC.PQCGroup = group
 	}
 	if u.User != nil {
 		username := u.User.Username()
@@ -738,7 +855,6 @@ func (c *clientConfig) parseURI() bool {
 		}
 	}
 	c.Server = u.Host
-	q := u.Query()
 	if obfsType := q.Get("obfs"); obfsType != "" {
 		c.Obfs.Type = obfsType
 		switch strings.ToLower(obfsType) {
@@ -760,6 +876,10 @@ func (c *clientConfig) parseURI() bool {
 			c.Obfs.Presto.Password = q.Get("obfs-password")
 		case "prestolite":
 			c.Obfs.PrestoLite.Password = q.Get("obfs-password")
+		case "prestokmac":
+			c.Obfs.PrestoKMAC.Password = q.Get("obfs-password")
+		case "prestolitekmac":
+			c.Obfs.PrestoLiteKMAC.Password = q.Get("obfs-password")
 		case "trident":
 			c.Obfs.Trident.Password = q.Get("obfs-password")
 		case "carakan":
@@ -813,7 +933,7 @@ func (c *clientConfig) parseURI() bool {
 	if ech := q.Get("ech"); ech != "" {
 		c.TLS.ECH = ech
 	}
-	return true
+	return nil
 }
 
 // Config validates the fields and returns a ready-to-use Hysteria client config
@@ -824,14 +944,29 @@ func (c *clientConfig) Config() (*client.Config, error) {
 		}
 		return c.realmConfig(realmAddr)
 	}
-	c.parseURI()
+	if strings.Contains(c.Server, "://") {
+		// Commit the imported settings only once all validation succeeds.
+		view := *c
+		if err := view.parseURI(); err != nil {
+			return nil, configError{Field: "server", Err: fmt.Errorf("invalid Hysteria share URI: %w", err)}
+		}
+		config, err := view.directConfig()
+		if err == nil {
+			*c = view
+		}
+		return config, err
+	}
+	return c.directConfig()
+}
+
+func (c *clientConfig) directConfig() (*client.Config, error) {
 	hyConfig := &client.Config{}
 	fillers := []func(*client.Config) error{
+		c.fillTLSConfig,
+		c.fillQUICConfig,
 		c.fillServerAddr,
 		c.fillConnFactory,
 		c.fillAuth,
-		c.fillTLSConfig,
-		c.fillQUICConfig,
 		c.fillCongestionConfig,
 		c.fillBandwidthConfig,
 		c.fillFastOpen,
@@ -1072,7 +1207,9 @@ func runClient(v *viper.Viper) {
 		logger.Warn("--qr flag is deprecated and will be removed in future release, " +
 			"please use `share` subcommand to generate share URI and QR code")
 		logger.Info("use this URI to share your server", zap.String("uri", uri))
-		utils.PrintQR(uri)
+		if err := utils.PrintQR(uri); err != nil {
+			logger.Warn("cannot generate QR code", zap.Error(err))
+		}
 	}
 
 	// Register modes

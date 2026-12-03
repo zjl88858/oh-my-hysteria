@@ -30,6 +30,10 @@ obfs:
 HKDF-SHA256 的四个独立 info 域为 `aead/client-to-server`、`aead/server-to-client`、
 `genome/client-to-server`、`genome/server-to-client`，分别生成双向 AEAD 密钥和语法输入。
 
+**v1.4.0 的 KMAC 变体：** `prestokmac` 对应标准版，`prestolitekmac` 对应 Lite。仅替换上述派生函数；分片、填充、报文格式和各自的调度规则相同。两端的 `obfs.type` 和密码所在的配置段都要使用所选模式的全名，分享链接仍使用 `obfs=<类型>&obfs-password=...`。同密码下，四种模式只能与自身互通。
+
+每个输出按 [NIST SP 800-108r1 §4.4「KDF Using KMAC」](https://doi.org/10.6028/NIST.SP.800-108r1-upd1) 单次计算 `KMAC256(K, X, L, S)`：`K` 是密码的原始 UTF-8 字节，`X` 是 ASCII `oh-my-hysteria/presto/v1`，`S` 是上述方向和用途标签的 ASCII 字节。Lite 的两个 AEAD 标签前加 `lite/`，语法标签不加。`L` 是位数：AEAD 为 256，语法为 1024。独立实现应选定长 KMAC；无需在 `X` 中拼接计数器、标签或 `0x00` 分隔符，也不使用 KMACXOF。
+
 每方向有四个隐状态。每个状态编译出：
 
 - 目标包长中心 520..1184 字节、扰动宽度 8..40 字节。

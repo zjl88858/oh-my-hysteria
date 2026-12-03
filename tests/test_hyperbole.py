@@ -42,10 +42,10 @@ class BuildToolTests(unittest.TestCase):
         self.assertIn(f"oh-my-hysteria:{project['version']}", readme)
         self.assertIn(f"## {version}", (root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
-    def test_workspace_recommends_patched_toolchain(self):
+    def test_workspace_requires_patched_toolchain(self):
         workspace = (hyperbole.PROJECT_ROOT / "go.work").read_text()
-        version = re.search(r"(?m)^toolchain go(\d+\.\d+\.\d+)$", workspace).group(1)
-        self.assertGreaterEqual(hyperbole.parse_go_version(version), (1, 26, 2))
+        version = re.search(r"(?m)^go (\d+\.\d+\.\d+)$", workspace).group(1)
+        self.assertGreaterEqual(hyperbole.parse_go_version(version), (1, 27, 4))
 
     def test_version_override(self):
         with mock.patch.dict(os.environ, {"OH_MY_HYSTERIA_VERSION": "v1.1.0-test"}):

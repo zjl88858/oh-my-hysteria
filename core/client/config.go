@@ -9,6 +9,7 @@ import (
 	"github.com/zjl88858/oh-my-hysteria/core/v2/errors"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/internal/congestion"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/internal/pmtud"
+	"github.com/zjl88858/oh-my-hysteria/core/v2/pqc"
 )
 
 const (
@@ -34,6 +35,9 @@ type Config struct {
 // verifyAndFill fills the fields that are not set by the user with default values when possible,
 // and returns an error if the user has not set a required field or has set an invalid value.
 func (c *Config) verifyAndFill() error {
+	if c.TLSConfig.RequireMLDSA && c.TLSConfig.InsecureSkipVerify {
+		return errors.ConfigError{Field: "TLSConfig.RequireMLDSA", Reason: "requires certificate verification"}
+	}
 	if c.filled {
 		return nil
 	}
@@ -113,6 +117,7 @@ func (f *udpConnFactory) New(addr net.Addr) (net.PacketConn, error) {
 // TLSConfig contains the TLS configuration fields that we want to expose to the user.
 type TLSConfig struct {
 	ServerName            string
+	RequireMLDSA          bool // Require a verified ML-DSA server leaf, independently of key exchange.
 	InsecureSkipVerify    bool
 	VerifyPeerCertificate func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error
 	RootCAs               *x509.CertPool
@@ -130,7 +135,9 @@ type QUICConfig struct {
 	KeepAlivePeriod                time.Duration
 	DisablePathMTUDiscovery        bool // The server may still override this to true on unsupported platforms.
 	DisableGSO                     bool
-	DisableChromeParrot            bool // Chrome QUIC fingerprint parroting is on by default.
+	DisableChromeParrot            bool      // Chrome QUIC fingerprint parroting is on by default.
+	RequirePQC                     bool      // Require hybrid ML-KEM key exchange using crypto/tls, overriding Chrome parroting.
+	PQCGroup                       pqc.Group // If set, only this group is allowed, regardless of RequirePQC.
 }
 
 type CongestionConfig struct {

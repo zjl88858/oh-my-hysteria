@@ -35,6 +35,10 @@ obfs:
     password: presto-config-fixture-test-only-secret
   prestolite:
     password: prestolite-config-fixture-test-only-secret
+  prestokmac:
+    password: prestokmac-config-fixture-test-only-secret
+  prestolitekmac:
+    password: prestolitekmac-config-fixture-test-only-secret
   netfront:
     password: netfront-config-fixture-test-only-secret
     extraPorts: [4011, 4012]
@@ -94,6 +98,8 @@ quic:
   maxIncomingStreams: 256
   disablePathMTUDiscovery: true
   disableStatelessReset: true
+  requirePQC: true
+  pqcGroup: SecP384r1MLKEM1024
 
 mimic:
   enabled: true

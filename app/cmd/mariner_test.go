@@ -58,7 +58,7 @@ func TestMarinerConfigurationAndURI(t *testing.T) {
 	c.Server = "example.com:443"
 	var parsed clientConfig
 	parsed.Server = c.URI()
-	require.True(t, parsed.parseURI())
+		require.NoError(t, parsed.parseURI())
 	require.Equal(t, "mariner", parsed.Obfs.Type)
 	require.Equal(t, password, parsed.Obfs.Mariner.Password)
 	for _, isServer := range []bool{false, true} {

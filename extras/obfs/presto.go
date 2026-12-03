@@ -84,6 +84,16 @@ func WrapPacketConnPrestoLite(conn net.PacketConn, opts PrestoOptions) (net.Pack
 	return prestoLite.wrapPresto(conn, opts)
 }
 
+// WrapPacketConnPrestoKMAC selects Presto with the KMAC256 key schedule.
+func WrapPacketConnPrestoKMAC(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoKMAC.wrapPresto(conn, opts)
+}
+
+// WrapPacketConnPrestoLiteKMAC selects PrestoLite with the KMAC256 key schedule.
+func WrapPacketConnPrestoLiteKMAC(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoLiteKMAC.wrapPresto(conn, opts)
+}
+
 func (v prestoVariant) wrapPresto(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
 	c, err := v.newPrestoConn(conn, opts)
 	if err != nil {
@@ -99,7 +109,7 @@ func (v prestoVariant) newPrestoConn(conn net.PacketConn, opts PrestoOptions) (*
 	if conn == nil {
 		return nil, errors.New("presto: nil packet connection")
 	}
-	genome, err := compilePrestoGenome(opts.Password, opts.Server)
+	genome, err := v.compilePrestoGenome(opts.Password, opts.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +124,7 @@ func (v prestoVariant) newPrestoConn(conn net.PacketConn, opts PrestoOptions) (*
 		peers: make(map[[16]byte]*prestoPeer), sources: make(map[netip.Prefix]int), routes: make(map[netip.AddrPort]*prestoPeer), senders: make(map[netip.AddrPort]*prestoSender),
 		peerOrder: list.New(), assemblyOrder: list.New(), assemblies: make(map[prestoAssemblyKey]*prestoAssembly), hashSeed: maphash.MakeSeed(),
 	}
-	if v == prestoLite {
+	if v.isLite() {
 		c.lite = new(prestoLiteBudget)
 	}
 	return c, nil

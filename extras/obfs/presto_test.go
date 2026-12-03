@@ -45,12 +45,12 @@ func prestoTestHeader() prestoHeaderFields {
 }
 
 func TestPrestoCompilerAndPlanner(t *testing.T) {
-	g, err := compilePrestoGenome(prestoTestPassword, false)
+	g, err := prestoStandard.compilePrestoGenome(prestoTestPassword, false)
 	require.NoError(t, err)
-	again, err := compilePrestoGenome(prestoTestPassword, false)
+	again, err := prestoStandard.compilePrestoGenome(prestoTestPassword, false)
 	require.NoError(t, err)
 	require.Equal(t, g, again)
-	reverse, err := compilePrestoGenome(prestoTestPassword, true)
+	reverse, err := prestoStandard.compilePrestoGenome(prestoTestPassword, true)
 	require.NoError(t, err)
 	require.NotEqual(t, g, reverse)
 	t.Logf("v1 compiler golden: %x", sha256.Sum256([]byte(fmt.Sprintf("%#v", g))))
@@ -58,7 +58,7 @@ func TestPrestoCompilerAndPlanner(t *testing.T) {
 	seen := make(map[string]bool)
 	for password := range 64 {
 		key := sha256.Sum256([]byte(fmt.Sprintf("presto-planner-%d", password)))
-		g, err := compilePrestoGenome(key[:], password%2 == 0)
+		g, err := prestoStandard.compilePrestoGenome(key[:], password%2 == 0)
 		require.NoError(t, err)
 		seed := sha256.Sum256([]byte(fmt.Sprintf("runtime-seed-%d", password)))
 		s := newPrestoGrammar(g, seed)
@@ -565,7 +565,7 @@ func FuzzPrestoAuthenticatedState(f *testing.F) {
 }
 
 func BenchmarkPrestoPlanner(b *testing.B) {
-	g, err := compilePrestoGenome(prestoTestPassword, false)
+	g, err := prestoStandard.compilePrestoGenome(prestoTestPassword, false)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -42,6 +42,7 @@ import (
 
 	"github.com/zjl88858/oh-my-hysteria/app/v2/internal/firewall"
 	"github.com/zjl88858/oh-my-hysteria/app/v2/internal/utils"
+	"github.com/zjl88858/oh-my-hysteria/core/v2/pqc"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/server"
 	"github.com/zjl88858/oh-my-hysteria/extras/v2/auth"
 	"github.com/zjl88858/oh-my-hysteria/extras/v2/correctnet"
@@ -116,19 +117,21 @@ type serverConfigObfsGecko struct {
 }
 
 type serverConfigObfs struct {
-	Type         string                     `mapstructure:"type"`
-	Salamander   serverConfigObfsSalamander `mapstructure:"salamander"`
-	Gecko        serverConfigObfsGecko      `mapstructure:"gecko"`
-	Blink        configObfsBlink            `mapstructure:"blink"`
-	Presto       configObfsPresto           `mapstructure:"presto"`
-	PrestoLite   configObfsPresto           `mapstructure:"prestolite"`
-	NetFront     configObfsNetFront         `mapstructure:"netfront"`
-	NetFrontLite configObfsNetFront         `mapstructure:"netfrontlite"`
-	Trident      configObfsTrident          `mapstructure:"trident"`
-	Carakan      configObfsCarakan          `mapstructure:"carakan"`
-	Servo        configObfsServo            `mapstructure:"servo"`
-	Tasman       configObfsTasman           `mapstructure:"tasman"`
-	Mariner      configObfsMariner          `mapstructure:"mariner"`
+	Type           string                     `mapstructure:"type"`
+	Salamander     serverConfigObfsSalamander `mapstructure:"salamander"`
+	Gecko          serverConfigObfsGecko      `mapstructure:"gecko"`
+	Blink          configObfsBlink            `mapstructure:"blink"`
+	Presto         configObfsPresto           `mapstructure:"presto"`
+	PrestoLite     configObfsPresto           `mapstructure:"prestolite"`
+	PrestoKMAC     configObfsPresto           `mapstructure:"prestokmac"`
+	PrestoLiteKMAC configObfsPresto           `mapstructure:"prestolitekmac"`
+	NetFront       configObfsNetFront         `mapstructure:"netfront"`
+	NetFrontLite   configObfsNetFront         `mapstructure:"netfrontlite"`
+	Trident        configObfsTrident          `mapstructure:"trident"`
+	Carakan        configObfsCarakan          `mapstructure:"carakan"`
+	Servo          configObfsServo            `mapstructure:"servo"`
+	Tasman         configObfsTasman           `mapstructure:"tasman"`
+	Mariner        configObfsMariner          `mapstructure:"mariner"`
 }
 
 type serverConfigTLS struct {
@@ -186,6 +189,8 @@ type serverConfigQUIC struct {
 	MaxIncomingStreams          int64         `mapstructure:"maxIncomingStreams"`
 	DisablePathMTUDiscovery     bool          `mapstructure:"disablePathMTUDiscovery"`
 	DisableStatelessReset       bool          `mapstructure:"disableStatelessReset"`
+	RequirePQC                  bool          `mapstructure:"requirePQC"`
+	PQCGroup                    string        `mapstructure:"pqcGroup"`
 }
 
 type serverConfigBandwidth struct {
@@ -377,8 +382,11 @@ func (c *serverConfig) fillConn(hyConfig *server.Config) error {
 		})
 		return err
 	}
-	if len(portUnion) > 0 && strings.EqualFold(c.Obfs.Type, "prestolite") {
-		return configError{Field: "obfs.prestolite", Err: errors.New("PrestoLite does not support port hopping")}
+	if len(portUnion) > 0 {
+		switch kind := strings.ToLower(c.Obfs.Type); kind {
+		case "prestolite", "prestolitekmac":
+			return configError{Field: "obfs." + kind, Err: errors.New("does not support port hopping")}
+		}
 	}
 	conn, err := correctnet.ListenUDP("udp", uAddr)
 	if err != nil {
@@ -462,7 +470,7 @@ func (c *serverConfig) fillRealmConn(hyConfig *server.Config, addr *realm.Addr) 
 }
 
 func (c *serverConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
-	switch strings.ToLower(c.Obfs.Type) {
+	switch kind := strings.ToLower(c.Obfs.Type); kind {
 	case "mariner":
 		return wrapMarinerConfig(conn, c.Obfs.Mariner, true)
 	case "tasman":
@@ -482,13 +490,13 @@ func (c *serverConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 		}
 		return wrapped, nil
 	case "prestolite":
-		return wrapPrestoLiteConfig(conn, c.Obfs.PrestoLite, true)
+		return c.Obfs.PrestoLite.wrap(conn, true, kind, obfs.WrapPacketConnPrestoLite)
 	case "presto":
-		wrapped, err := obfs.WrapPacketConnPresto(conn, c.Obfs.Presto.options(true))
-		if err != nil {
-			return nil, configError{Field: "obfs.presto", Err: err}
-		}
-		return wrapped, nil
+		return c.Obfs.Presto.wrap(conn, true, kind, obfs.WrapPacketConnPresto)
+	case "prestokmac":
+		return c.Obfs.PrestoKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoKMAC)
+	case "prestolitekmac":
+		return c.Obfs.PrestoLiteKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoLiteKMAC)
 	case "blink":
 		wrapped, err := obfs.WrapPacketConnBlink(conn, c.Obfs.Blink.options(true))
 		if err != nil {
@@ -1265,6 +1273,10 @@ func genZeroSSLEAB(email string) (*acme.EAB, error) {
 }
 
 func (c *serverConfig) fillQUICConfig(hyConfig *server.Config) error {
+	group, err := pqc.ParseGroup(c.QUIC.PQCGroup)
+	if err != nil {
+		return configError{Field: "quic.pqcGroup", Err: err}
+	}
 	hyConfig.QUICConfig = server.QUICConfig{
 		InitialStreamReceiveWindow:     c.QUIC.InitStreamReceiveWindow,
 		MaxStreamReceiveWindow:         c.QUIC.MaxStreamReceiveWindow,
@@ -1274,6 +1286,8 @@ func (c *serverConfig) fillQUICConfig(hyConfig *server.Config) error {
 		MaxIncomingStreams:             c.QUIC.MaxIncomingStreams,
 		DisablePathMTUDiscovery:        c.QUIC.DisablePathMTUDiscovery,
 		DisableStatelessReset:          c.QUIC.DisableStatelessReset,
+		RequirePQC:                     c.QUIC.RequirePQC,
+		PQCGroup:                       group,
 		// See the client side: Mimic and GSO are mutually exclusive.
 		DisableGSO: c.Mimic.Enabled,
 	}

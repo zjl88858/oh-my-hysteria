@@ -39,7 +39,7 @@ func TestCarakanConfigurationAndURI(t *testing.T) {
 	c.Server = "example.com:443"
 	for _, scheme := range []string{"hysteria2", "hy2"} {
 		parsed := clientConfig{Server: strings.Replace(c.URI(), "hysteria2://", scheme+"://", 1)}
-		require.True(t, parsed.parseURI())
+		require.NoError(t, parsed.parseURI())
 		require.Equal(t, "carakan", parsed.Obfs.Type)
 		require.Equal(t, c.Obfs.Carakan, parsed.Obfs.Carakan)
 	}
@@ -50,13 +50,13 @@ func TestCarakanConfigurationAndURI(t *testing.T) {
 		q.Set("carakan-target-entropy", value)
 		u.RawQuery = q.Encode()
 		parsed := clientConfig{Server: u.String()}
-		require.True(t, parsed.parseURI())
+		require.NoError(t, parsed.parseURI())
 		_, err := parsed.wrapObfs(pc)
 		require.ErrorContains(t, err, "obfs.carakan")
 	}
 	c.Obfs.Carakan.TargetEntropy = nil
 	parsed := clientConfig{Server: c.URI()}
-	require.True(t, parsed.parseURI())
+		require.NoError(t, parsed.parseURI())
 	require.Nil(t, parsed.Obfs.Carakan.TargetEntropy)
 	_, err = parsed.wrapObfs(pc)
 	require.NoError(t, err)

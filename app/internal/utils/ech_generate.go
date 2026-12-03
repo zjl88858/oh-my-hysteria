@@ -24,8 +24,11 @@ type ECHKeyOptions struct {
 // CONFIGS blocks, and the public ECHConfigList for clients. The wire encoding
 // follows RFC 9849, Section 4; the PEM container matches LoadECHKeys.
 func GenerateECHKeys(options ECHKeyOptions) (keyPEM, configList []byte, err error) {
-	if err := validateECHPublicName(options.PublicName); err != nil {
-		return nil, nil, err
+	if !strings.Contains(options.PublicName, ".") {
+		return nil, nil, errors.New("public-name must be a DNS name such as public.example.com")
+	}
+	if err := ValidateDNSName(options.PublicName); err != nil {
+		return nil, nil, fmt.Errorf("public-name: %w", err)
 	}
 	aeads := options.AEADs
 	if aeads == nil {
@@ -93,21 +96,22 @@ func appendECHVector(dst, value []byte) []byte {
 	return append(dst, value...)
 }
 
-func validateECHPublicName(name string) error {
-	if len(name) == 0 || len(name) > 253 || net.ParseIP(name) != nil || !strings.Contains(name, ".") {
-		return errors.New("public-name must be a DNS name such as public.example.com, without a scheme, port, or trailing dot")
+// ValidateDNSName accepts a single ASCII or punycode DNS name, not a wildcard or IP.
+func ValidateDNSName(name string) error {
+	if len(name) == 0 || len(name) > 253 || net.ParseIP(name) != nil {
+		return errors.New("expected a DNS name without a scheme, port, or trailing dot")
 	}
 	labels := strings.Split(name, ".")
 	if strings.Trim(labels[len(labels)-1], "0123456789") == "" {
-		return errors.New("public-name must not have an entirely numeric final DNS label")
+		return errors.New("the final DNS label must not be entirely numeric")
 	}
 	for _, label := range labels {
 		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return fmt.Errorf("invalid DNS label in public-name %q", name)
+			return fmt.Errorf("invalid DNS label in %q", name)
 		}
 		for _, c := range label {
 			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
-				return errors.New("public-name must contain only DNS labels (use ASCII or punycode for internationalized names)")
+				return errors.New("use ASCII DNS labels or punycode for internationalized names")
 			}
 		}
 	}

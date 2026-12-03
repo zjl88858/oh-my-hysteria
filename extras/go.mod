@@ -1,6 +1,6 @@
 module github.com/zjl88858/oh-my-hysteria/extras/v2
 
-go 1.26.0
+go 1.27.4
 
 replace github.com/apernet/quic-go => ../third_party/quic-go
 

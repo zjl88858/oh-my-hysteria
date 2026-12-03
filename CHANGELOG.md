@@ -1,5 +1,26 @@
 # Changelog
 
+## v1.4.0 (Release)
+
+- Add `prestokmac` and `prestolitekmac`: the existing Presto and PrestoLite
+  framing and scheduling with KMAC256-KDF instead of HKDF-SHA256 for both
+  directional keys and traffic parameters. Each mode has its own config
+  section and share-URI type; both peers must select the same mode.
+- Upgrade the Go workspace, modules and Docker builder to Go 1.27.4.
+- Add `quic.requirePQC` to clients and servers. When enabled, the QUIC TLS
+  handshake only accepts X25519MLKEM768 or SecP384r1MLKEM1024. Clients use
+  native Go TLS for this policy. Set `quic.pqcGroup` to pin either group,
+  even without `requirePQC`. Share links carry `require-pqc=1` and, for a
+  pin, `pqc-group`.
+- Add `cert mldsa <ca-name> <domain> <44|65|87>` to create/reuse a local
+  ML-DSA CA and issue server certificates. The printed `tls.mldsaCA` trusts
+  the public root for that client only and requires a verified ML-DSA server
+  key. `tls.requireMLDSA` also works with file or system roots.
+- Report conflicting trust anchors and group pins by field when importing
+  share links. A failed import leaves the local settings intact.
+
+[v1.4.0 release notes / 发布说明](docs/release-v1.4.0.md)
+
 ## v1.3.1
 
 - Add [PrestoLite](docs/prestolite.md) and [NetFrontLite](docs/netfrontlite.md)

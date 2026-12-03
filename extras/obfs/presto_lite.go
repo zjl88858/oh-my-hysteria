@@ -10,12 +10,18 @@ type prestoVariant uint8
 const (
 	prestoStandard prestoVariant = iota
 	prestoLite
+	prestoKMAC
+	prestoLiteKMAC
 )
+
+func (v prestoVariant) isLite() bool {
+	return v == prestoLite || v == prestoLiteKMAC
+}
 
 // Keep the password-derived length grammar (and NetFront lane roles), but
 // authenticate the chosen mode. A standard listener never accepts Lite traffic.
 func (v prestoVariant) authLabel(label string) string {
-	if v == prestoLite {
+	if v.isLite() {
 		return "lite/" + label
 	}
 	return label

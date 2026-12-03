@@ -44,6 +44,7 @@ func convertToStdTLSConfig(config *Config) *tls.Config {
 		ClientAuth:                  clientAuth,
 		EncryptedClientHelloKeys:    config.TLSConfig.ECHKeys,
 		GetEncryptedClientHelloKeys: config.TLSConfig.GetECHKeys,
+		CurvePreferences:            config.QUICConfig.PQCGroup.CurvePreferences(config.QUICConfig.RequirePQC),
 	})
 }
 

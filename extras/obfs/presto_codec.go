@@ -33,7 +33,7 @@ type prestoHeaderFields struct {
 
 func (v prestoVariant) prestoCiphers(password []byte, server bool) (cipher.AEAD, cipher.AEAD, error) {
 	makeCipher := func(direction string) (cipher.AEAD, error) {
-		key, err := prestoDerive(password, v.authLabel("aead/"+direction), 32)
+		key, err := v.derive(password, v.authLabel("aead/"+direction), 32)
 		if err != nil {
 			return nil, err
 		}

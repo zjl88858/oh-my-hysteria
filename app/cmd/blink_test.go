@@ -42,7 +42,7 @@ func TestBlinkURIRoundTrip(t *testing.T) {
 	c := &clientConfig{Server: "example.com:443", Obfs: clientConfigObfs{Type: "blink", Blink: blinkConfigFixture()}}
 	var parsed clientConfig
 	parsed.Server = c.URI()
-	require.True(t, parsed.parseURI())
+	require.NoError(t, parsed.parseURI())
 	require.Equal(t, "blink", parsed.Obfs.Type)
 	require.Equal(t, c.Obfs.Blink.Password, parsed.Obfs.Blink.Password)
 	require.Equal(t, c.Obfs.Blink.Fragmentation, parsed.Obfs.Blink.Fragmentation)
@@ -50,7 +50,7 @@ func TestBlinkURIRoundTrip(t *testing.T) {
 	require.Equal(t, c.Obfs.Blink.PaddingMax, parsed.Obfs.Blink.PaddingMax)
 	require.Equal(t, c.Obfs.Blink.JunkPackets, parsed.Obfs.Blink.JunkPackets)
 	parsed.Server = "hysteria2://example.com/?obfs=blink&obfs-password=blink-test-only-secret&blink-max-packet-size=bad&blink-padding-max=bad&blink-junk-packets=bad"
-	require.True(t, parsed.parseURI())
+	require.NoError(t, parsed.parseURI())
 	require.Equal(t, -1, parsed.Obfs.Blink.MaxPacketSize)
 	require.Equal(t, -1, *parsed.Obfs.Blink.PaddingMax)
 	require.Equal(t, -1, *parsed.Obfs.Blink.JunkPackets)

@@ -43,6 +43,10 @@ obfs:
     password: presto-config-fixture-test-only-secret
   prestolite:
     password: prestolite-config-fixture-test-only-secret
+  prestokmac:
+    password: prestokmac-config-fixture-test-only-secret
+  prestolitekmac:
+    password: prestolitekmac-config-fixture-test-only-secret
   netfront:
     password: netfront-config-fixture-test-only-secret
     extraPorts: [4011, 4012]
@@ -66,6 +70,8 @@ tls:
   insecure: true
   pinSHA256: 114515DEADBEEF
   ca: custom_ca.crt
+  mldsaCA: inline-ca-fixture
+  requireMLDSA: true
   clientCertificate: client.crt
   clientKey: client.key
   ech: AEv+DQBHAAAgACB3rc0Q
@@ -79,6 +85,8 @@ quic:
   keepAlivePeriod: 4s
   disablePathMTUDiscovery: true
   disableChromeParrot: true
+  requirePQC: true
+  pqcGroup: X25519MLKEM768
   sockopts:
     bindInterface: eth0
     fwmark: 1234

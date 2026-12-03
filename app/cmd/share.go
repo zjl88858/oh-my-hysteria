@@ -54,6 +54,8 @@ func runShare(v *viper.Viper) {
 		fmt.Println(u)
 	}
 	if withQR {
-		utils.PrintQR(u)
+		if err := utils.PrintQR(u); err != nil {
+			logger.Fatal("cannot generate QR code", zap.Error(err))
+		}
 	}
 }

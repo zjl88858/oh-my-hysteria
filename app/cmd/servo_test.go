@@ -28,7 +28,7 @@ func TestServoConfigurationAndURI(t *testing.T) {
 	c.Obfs.Type = "SeRvO"
 	var parsed clientConfig
 	parsed.Server = c.URI()
-	require.True(t, parsed.parseURI())
+	require.NoError(t, parsed.parseURI())
 	require.Equal(t, "servo", parsed.Obfs.Type)
 	require.Equal(t, password, parsed.Obfs.Servo.Password)
 	for _, server := range []bool{false, true} {

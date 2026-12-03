@@ -24,19 +24,24 @@ type prestoGenome struct {
 	fragmentChance, fragmentSize              int
 }
 
-func prestoDerive(password []byte, label string, size int) ([]byte, error) {
+const prestoDomain = "oh-my-hysteria/presto/v1"
+
+func (v prestoVariant) derive(password []byte, label string, size int) ([]byte, error) {
 	if len(password) < 32 || len(password) > 1024 {
 		return nil, errors.New("presto: password must contain 32..1024 bytes; use a high-entropy random secret")
 	}
-	return hkdf.Key(sha256.New, password, []byte("oh-my-hysteria/presto/v1"), label, size)
+	if v == prestoKMAC || v == prestoLiteKMAC {
+		return kmac256KDF(password, prestoDomain, label, size), nil
+	}
+	return hkdf.Key(sha256.New, password, []byte(prestoDomain), label, size)
 }
 
-func compilePrestoGenome(password []byte, server bool) (prestoGenome, error) {
+func (v prestoVariant) compilePrestoGenome(password []byte, server bool) (prestoGenome, error) {
 	direction := "client-to-server"
 	if server {
 		direction = "server-to-client"
 	}
-	data, err := prestoDerive(password, "genome/"+direction, 128)
+	data, err := v.derive(password, "genome/"+direction, 128)
 	if err != nil {
 		return prestoGenome{}, err
 	}

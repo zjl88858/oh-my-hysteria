@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27.4-alpine AS builder
 
 # Override with --build-arg GOPROXY=... if a different proxy is needed.
 ARG GOPROXY="https://proxy.golang.org,direct"

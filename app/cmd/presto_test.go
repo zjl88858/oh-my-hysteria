@@ -35,7 +35,7 @@ func TestPrestoConfigurationAndURI(t *testing.T) {
 	c.Server = "example.com:443"
 	var parsed clientConfig
 	parsed.Server = c.URI()
-	require.True(t, parsed.parseURI())
+	require.NoError(t, parsed.parseURI())
 	require.Equal(t, "presto", parsed.Obfs.Type)
 	require.Equal(t, password, parsed.Obfs.Presto.Password)
 	c.Obfs.Presto.Password = "short"

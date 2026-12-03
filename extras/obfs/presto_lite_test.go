@@ -82,14 +82,16 @@ func TestPrestoLiteFullStreamGrammar(t *testing.T) {
 		}
 		return r
 	}
-	a, b := run(prestoStandard), run(prestoLite)
-	require.Equal(t, a.lengths, b.lengths)
-	require.Equal(t, a.stats.PaddingBytes, b.stats.PaddingBytes)
-	require.Positive(t, b.stats.FragmentedMessages)
-	require.Positive(t, b.stats.BurstPauses)
-	require.Positive(t, b.stats.LiteSkippedPauses)
-	require.Equal(t, a.stats.BurstPauses, b.stats.BurstPauses+b.stats.LiteSkippedPauses)
-	require.Zero(t, a.stats.LiteSkippedPauses)
+	for _, pair := range [][2]prestoVariant{{prestoStandard, prestoLite}, {prestoKMAC, prestoLiteKMAC}} {
+		a, b := run(pair[0]), run(pair[1])
+		require.Equal(t, a.lengths, b.lengths)
+		require.Equal(t, a.stats.PaddingBytes, b.stats.PaddingBytes)
+		require.Positive(t, b.stats.FragmentedMessages)
+		require.Positive(t, b.stats.BurstPauses)
+		require.Positive(t, b.stats.LiteSkippedPauses)
+		require.Equal(t, a.stats.BurstPauses, b.stats.BurstPauses+b.stats.LiteSkippedPauses)
+		require.Zero(t, a.stats.LiteSkippedPauses)
+	}
 }
 
 func TestPrestoLiteCreditOnlyAfterCompleteDelivery(t *testing.T) {
@@ -203,6 +205,7 @@ func TestLiteModeAuthentication(t *testing.T) {
 		nf   bool
 	}
 	modes := []mode{{"presto", prestoStandard, false}, {"prestolite", prestoLite, false},
+		{"prestokmac", prestoKMAC, false}, {"prestolitekmac", prestoLiteKMAC, false},
 		{"netfront", prestoStandard, true}, {"netfrontlite", prestoLite, true}}
 	opts := NetFrontOptions{prestoTestPassword, []int{31011, 31012}}
 	key := func(m mode, server bool) []byte {

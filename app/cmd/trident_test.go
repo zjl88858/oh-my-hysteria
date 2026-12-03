@@ -35,7 +35,7 @@ func TestTridentConfigurationAndURI(t *testing.T) {
 	c.Server = "example.com:443"
 	for _, scheme := range []string{"hysteria2", "hy2"} {
 		parsed := clientConfig{Server: strings.Replace(c.URI(), "hysteria2://", scheme+"://", 1)}
-		require.True(t, parsed.parseURI())
+	require.NoError(t, parsed.parseURI())
 		require.Equal(t, "trident", parsed.Obfs.Type)
 		require.Equal(t, password, parsed.Obfs.Trident.Password)
 	}

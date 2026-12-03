@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/client"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/server"
@@ -25,9 +26,8 @@ import (
 
 type prestoIntegrationFactory struct {
 	network, listen string
-	options         obfs.PrestoOptions
+	wrap            func(net.PacketConn) (net.PacketConn, error)
 	conn            net.PacketConn
-	lite            bool
 }
 
 func (f *prestoIntegrationFactory) New(net.Addr) (net.PacketConn, error) {
@@ -35,11 +35,7 @@ func (f *prestoIntegrationFactory) New(net.Addr) (net.PacketConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	wrap := obfs.WrapPacketConnPresto
-	if f.lite {
-		wrap = obfs.WrapPacketConnPrestoLite
-	}
-	w, err := wrap(pc, f.options)
+	w, err := f.wrap(pc)
 	if err != nil {
 		pc.Close()
 		return nil, err
@@ -60,15 +56,24 @@ func TestPrestoTLSAndTransfer(t *testing.T) {
 	roots.AddCert(cert)
 	for _, tc := range []struct {
 		name, network, listen, password string
-		lite                            bool
+		kind                            string
 	}{
-		{"genome-a-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", false},
-		{"genome-b-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-B-32+", false},
-		{"genome-a-ipv6", "udp6", "[::1]:0", "presto-integration-random-test-A-32+", false},
-		{"prestolite-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", true},
+		{"genome-a-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "presto"},
+		{"genome-b-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-B-32+", "presto"},
+		{"genome-a-ipv6", "udp6", "[::1]:0", "presto-integration-random-test-A-32+", "presto"},
+		{"prestolite-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestolite"},
+		{"prestokmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestokmac"},
+		{"prestolitekmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestolitekmac"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, options: obfs.PrestoOptions{Password: []byte(tc.password), Server: true}, lite: tc.lite}
+			settings := viper.New()
+			settings.Set("obfs.type", tc.kind)
+			settings.Set("obfs."+tc.kind+".password", tc.password)
+			var s serverConfig
+			var source clientConfig
+			require.NoError(t, settings.Unmarshal(&s))
+			require.NoError(t, settings.Unmarshal(&source))
+			sf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, wrap: s.wrapObfs}
 			pc, err := sf.New(nil)
 			if tc.network == "udp6" && err != nil {
 				t.Skipf("IPv6 unavailable: %v", err)
@@ -83,7 +88,11 @@ func TestPrestoTLSAndTransfer(t *testing.T) {
 			_, err = noise.WriteTo(make([]byte, 4096), pc.LocalAddr())
 			require.NoError(t, err)
 			noise.Close()
-			cf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, options: obfs.PrestoOptions{Password: []byte(tc.password)}, lite: tc.lite}
+			source.Server = pc.LocalAddr().String()
+			shared := clientConfig{Server: source.URI()}
+			require.NoError(t, shared.parseURI())
+			require.Equal(t, tc.kind, shared.Obfs.Type)
+			cf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, wrap: shared.wrapObfs}
 			c, _, err := client.NewClient(&client.Config{ConnFactory: cf, ServerAddr: pc.LocalAddr(), Auth: "test-only-auth", TLSConfig: client.TLSConfig{ServerName: "localhost", RootCAs: roots}})
 			require.NoError(t, err)
 			defer c.Close()
