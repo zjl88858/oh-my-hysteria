@@ -1698,3 +1698,13 @@ Linux 两个平台为交叉编译，三个二进制的 `SHA256SUMS` 已更新并
 - **回归：** 本机 `app`、`core`、`extras` 全量 Go 测试及 65 项 Python 测试通过。三个应用模块以及本地 QUIC 主包、`internal/...`、`http3` 的 `go vet` 通过。
 - **最终附件回环：** 用 Windows Release 程序复用同一 CA 签发 ML-DSA-44、65、87 叶证书。三组配置分别导入生成的分享链接，覆盖 `prestokmac`、`prestolitekmac` 以及两个固定混合交换组；每组均完成上传和下载各 64 KiB，且拒绝与本地固定组冲突的链接。
 - **交付：** `build/release-v1.4.0/assets/` 内的 `SHA256SUMS` 校验三个二进制和 `LICENSES.zip`。许可包中的七份文件均与项目原件一致。
+
+## OMHY v1.4.1 分发构建（2026-12-07）
+
+- **身份：** 三个平台均使用 Go 1.27.4 和 `hyperbole.py` 的 release 构建路径（`-s -w -trimpath`）；`VERSION` 为 `v1.4.1`。工作区无 `.git`，`CommitHash: Unknown`。
+- **Windows amd64：** 使用 MSYS2 MinGW-w64 GCC 16.2.0。Release 程序原生运行，PE 导入表仅列 `KERNEL32.dll` 和 `msvcrt.dll`。
+- **Linux amd64 / arm64：** 在 Windows 上使用 Zig 0.14.1 交叉编译。每次将 `OH_MY_HYSTERIA_PLATFORMS` 设为单个目标，设置 `CGO_ENABLED=1`、`CGO_LDFLAGS="-O2 -g -static"`；`CC` 分别为 `zig cc -target x86_64-linux-musl`、`zig cc -target aarch64-linux-musl`。两个附件分别为 x86-64 和 AArch64 的静态 ELF64，无动态加载器或动态段；本次未在 Linux 主机运行。
+- **构建信息：** `go version -m` 确认三个附件均启用 CGO，目标平台正确，包含 `go-libaegis v0.2.16` 和 `raptorq v1.6.0`。
+- **回归：** Windows 上 `app`、`core`、`extras` 全量 Go 测试、`go vet` 和 65 项 Python 测试通过。Goanna、Presto AEGIS 和 ML-DSA 的专项竞态测试，以及禁用 CGO 的相关回归测试通过。
+- **Windows 正式程序实连：** 用 `cert mldsa` 设置 90 天叶证书、5 年 CA，签发含通配符和 IPv4 SAN 的 ML-DSA-87 证书。通过分享链接导入配置，验证通配符内的具体域名，固定 `SecP384r1MLKEM1024`；Goanna 和四种 Presto AEGIS 模式各完成 64 KiB TCP 和 768 字节 UDP 回环。这是本机互通验证，不是公网性能测量。
+- **交付：** `build/release-v1.4.1/assets/SHA256SUMS` 已用 `sha256sum -c` 校验三个程序及 `LICENSES.zip`。许可包包含项目、AEGIS、RaptorQ 和本次构建所用运行库的许可文件。

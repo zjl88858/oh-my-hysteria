@@ -30,7 +30,7 @@ func (v prestoVariant) derive(password []byte, label string, size int) ([]byte, 
 	if len(password) < 32 || len(password) > 1024 {
 		return nil, errors.New("presto: password must contain 32..1024 bytes; use a high-entropy random secret")
 	}
-	if v == prestoKMAC || v == prestoLiteKMAC {
+	if v&prestoKMAC != 0 {
 		return kmac256KDF(password, prestoDomain, label, size), nil
 	}
 	return hkdf.Key(sha256.New, password, []byte(prestoDomain), label, size)
@@ -80,11 +80,12 @@ type prestoGrammar struct {
 	genome             prestoGenome
 	random             *rand.Rand
 	state, shift, left int
+	frameOverhead      int
 }
 
-func newPrestoGrammar(g prestoGenome, seed [32]byte) prestoGrammar {
+func newPrestoGrammar(g prestoGenome, seed [32]byte, frameOverhead int) prestoGrammar {
 	r := rand.New(rand.NewChaCha8(seed))
-	return prestoGrammar{genome: g, random: r, state: r.IntN(4), shift: r.IntN(25) - 12}
+	return prestoGrammar{genome: g, random: r, state: r.IntN(4), shift: r.IntN(25) - 12, frameOverhead: frameOverhead}
 }
 
 func (s *prestoGrammar) nextMode() int {
@@ -112,7 +113,7 @@ func (s *prestoGrammar) plan(size int) prestoPlan {
 		mode := s.nextMode()
 		m := s.genome.modes[mode]
 		target := max(484, min(prestoWireMax, m.length+s.shift+s.random.IntN(2*m.jitter+1)-m.jitter))
-		capacity := target - prestoOverhead
+		capacity := target - s.frameOverhead
 		if biased {
 			capacity = min(capacity, s.genome.fragmentSize+s.random.IntN(65)-32)
 		}
@@ -120,13 +121,13 @@ func (s *prestoGrammar) plan(size int) prestoPlan {
 		// No input or random choices can make more than four fragments.
 		capacity = max(capacity, (size-offset+3-plan.count)/(4-plan.count))
 		n := min(size-offset, capacity)
-		pad := min(budget, max(0, target-prestoOverhead-n), 512)
+		pad := min(budget, max(0, target-s.frameOverhead-n), 512)
 		// Do not collapse all small packets onto a fixed padding ratio.
 		if pad > 0 {
 			pad = pad/2 + s.random.IntN(pad-pad/2+1)
 		}
 		budget -= pad
-		plan.parts[plan.count] = prestoPart{offset: offset, size: n, wire: prestoOverhead + n + pad, mode: mode}
+		plan.parts[plan.count] = prestoPart{offset: offset, size: n, wire: s.frameOverhead + n + pad, mode: mode}
 		plan.count++
 		offset += n
 	}
@@ -146,7 +147,7 @@ func (s *prestoGrammar) prelude(server bool) []int {
 	for i := range out {
 		out[i] = max(64, min(192, s.genome.preludeLength+s.random.IntN(33)-16))
 		if server {
-			out[i] = max(prestoOverhead, min(160, out[i]))
+			out[i] = max(s.frameOverhead, min(160, out[i]))
 		}
 	}
 	return out

@@ -5,6 +5,7 @@ go 1.27.4
 replace github.com/apernet/quic-go => ../third_party/quic-go
 
 require (
+	github.com/aegis-aead/go-libaegis v0.2.16
 	github.com/apernet/go-tproxy v0.0.0-20230809025308-8f4723fd742f
 	github.com/caddyserver/certmagic v0.25.4
 	github.com/libdns/cloudflare v0.2.2
@@ -84,6 +85,7 @@ require (
 	github.com/vishvananda/netns v0.0.4 // indirect
 	github.com/vultr/govultr/v3 v3.20.0 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
+	github.com/xssnick/raptorq v1.6.0 // indirect
 	github.com/zeebo/blake3 v0.2.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect

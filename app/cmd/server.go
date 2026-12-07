@@ -117,21 +117,26 @@ type serverConfigObfsGecko struct {
 }
 
 type serverConfigObfs struct {
-	Type           string                     `mapstructure:"type"`
-	Salamander     serverConfigObfsSalamander `mapstructure:"salamander"`
-	Gecko          serverConfigObfsGecko      `mapstructure:"gecko"`
-	Blink          configObfsBlink            `mapstructure:"blink"`
-	Presto         configObfsPresto           `mapstructure:"presto"`
-	PrestoLite     configObfsPresto           `mapstructure:"prestolite"`
-	PrestoKMAC     configObfsPresto           `mapstructure:"prestokmac"`
-	PrestoLiteKMAC configObfsPresto           `mapstructure:"prestolitekmac"`
-	NetFront       configObfsNetFront         `mapstructure:"netfront"`
-	NetFrontLite   configObfsNetFront         `mapstructure:"netfrontlite"`
-	Trident        configObfsTrident          `mapstructure:"trident"`
-	Carakan        configObfsCarakan          `mapstructure:"carakan"`
-	Servo          configObfsServo            `mapstructure:"servo"`
-	Tasman         configObfsTasman           `mapstructure:"tasman"`
-	Mariner        configObfsMariner          `mapstructure:"mariner"`
+	Type                string                     `mapstructure:"type"`
+	Salamander          serverConfigObfsSalamander `mapstructure:"salamander"`
+	Gecko               serverConfigObfsGecko      `mapstructure:"gecko"`
+	Blink               configObfsBlink            `mapstructure:"blink"`
+	Presto              configObfsPresto           `mapstructure:"presto"`
+	PrestoLite          configObfsPresto           `mapstructure:"prestolite"`
+	PrestoKMAC          configObfsPresto           `mapstructure:"prestokmac"`
+	PrestoLiteKMAC      configObfsPresto           `mapstructure:"prestolitekmac"`
+	PrestoAegis         configObfsPresto           `mapstructure:"prestoaegis"`
+	PrestoLiteAegis     configObfsPresto           `mapstructure:"prestoliteaegis"`
+	PrestoAegisKMAC     configObfsPresto           `mapstructure:"prestoaegiskmac"`
+	PrestoLiteAegisKMAC configObfsPresto           `mapstructure:"prestoliteaegiskmac"`
+	Goanna              configObfsGoanna           `mapstructure:"goanna"`
+	NetFront            configObfsNetFront         `mapstructure:"netfront"`
+	NetFrontLite        configObfsNetFront         `mapstructure:"netfrontlite"`
+	Trident             configObfsTrident          `mapstructure:"trident"`
+	Carakan             configObfsCarakan          `mapstructure:"carakan"`
+	Servo               configObfsServo            `mapstructure:"servo"`
+	Tasman              configObfsTasman           `mapstructure:"tasman"`
+	Mariner             configObfsMariner          `mapstructure:"mariner"`
 }
 
 type serverConfigTLS struct {
@@ -384,7 +389,7 @@ func (c *serverConfig) fillConn(hyConfig *server.Config) error {
 	}
 	if len(portUnion) > 0 {
 		switch kind := strings.ToLower(c.Obfs.Type); kind {
-		case "prestolite", "prestolitekmac":
+		case "prestolite", "prestolitekmac", "prestoaegis", "prestoliteaegis", "prestoaegiskmac", "prestoliteaegiskmac", "goanna":
 			return configError{Field: "obfs." + kind, Err: errors.New("does not support port hopping")}
 		}
 	}
@@ -471,6 +476,8 @@ func (c *serverConfig) fillRealmConn(hyConfig *server.Config, addr *realm.Addr) 
 
 func (c *serverConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 	switch kind := strings.ToLower(c.Obfs.Type); kind {
+	case "goanna":
+		return c.Obfs.Goanna.wrap(conn, true)
 	case "mariner":
 		return wrapMarinerConfig(conn, c.Obfs.Mariner, true)
 	case "tasman":
@@ -497,6 +504,14 @@ func (c *serverConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 		return c.Obfs.PrestoKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoKMAC)
 	case "prestolitekmac":
 		return c.Obfs.PrestoLiteKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoLiteKMAC)
+	case "prestoaegis":
+		return c.Obfs.PrestoAegis.wrap(conn, true, kind, obfs.WrapPacketConnPrestoAegis)
+	case "prestoliteaegis":
+		return c.Obfs.PrestoLiteAegis.wrap(conn, true, kind, obfs.WrapPacketConnPrestoLiteAegis)
+	case "prestoaegiskmac":
+		return c.Obfs.PrestoAegisKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoAegisKMAC)
+	case "prestoliteaegiskmac":
+		return c.Obfs.PrestoLiteAegisKMAC.wrap(conn, true, kind, obfs.WrapPacketConnPrestoLiteAegisKMAC)
 	case "blink":
 		wrapped, err := obfs.WrapPacketConnBlink(conn, c.Obfs.Blink.options(true))
 		if err != nil {

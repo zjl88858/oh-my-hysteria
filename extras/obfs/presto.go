@@ -52,6 +52,7 @@ type prestoPacketConn struct {
 	genome                      prestoGenome
 	acceptSource                func(netip.AddrPort, prestoHeaderFields) bool // optional, after authentication under mu
 	tx, rx                      cipher.AEAD
+	frameOverhead               int
 	readMu, writeMu, mu         sync.Mutex
 	readBuf, plainBuf, writeBuf []byte
 	closed                      bool
@@ -94,6 +95,26 @@ func WrapPacketConnPrestoLiteKMAC(conn net.PacketConn, opts PrestoOptions) (net.
 	return prestoLiteKMAC.wrapPresto(conn, opts)
 }
 
+// WrapPacketConnPrestoAegis uses AEGIS-128X2 with standard Presto pacing.
+func WrapPacketConnPrestoAegis(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoAegis.wrapPresto(conn, opts)
+}
+
+// WrapPacketConnPrestoLiteAegis uses AEGIS-128X2 with PrestoLite pacing.
+func WrapPacketConnPrestoLiteAegis(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoLiteAegis.wrapPresto(conn, opts)
+}
+
+// WrapPacketConnPrestoAegisKMAC selects PrestoAegis with KMAC256-KDF.
+func WrapPacketConnPrestoAegisKMAC(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoAegisKMAC.wrapPresto(conn, opts)
+}
+
+// WrapPacketConnPrestoLiteAegisKMAC selects PrestoLiteAegis with KMAC256-KDF.
+func WrapPacketConnPrestoLiteAegisKMAC(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
+	return prestoLiteAegisKMAC.wrapPresto(conn, opts)
+}
+
 func (v prestoVariant) wrapPresto(conn net.PacketConn, opts PrestoOptions) (net.PacketConn, error) {
 	c, err := v.newPrestoConn(conn, opts)
 	if err != nil {
@@ -120,7 +141,8 @@ func (v prestoVariant) newPrestoConn(conn net.PacketConn, opts PrestoOptions) (*
 	opts.Password = nil
 	c := &prestoPacketConn{
 		inner: conn, opts: opts, genome: genome, tx: tx, rx: rx, wake: make(chan struct{}),
-		readBuf: make([]byte, prestoWireMax+1), plainBuf: make([]byte, 0, prestoWireMax), writeBuf: make([]byte, prestoWireMax),
+		frameOverhead: tx.NonceSize() + prestoHeader + tx.Overhead(),
+		readBuf:       make([]byte, prestoWireMax+1), plainBuf: make([]byte, 0, prestoWireMax), writeBuf: make([]byte, prestoWireMax),
 		peers: make(map[[16]byte]*prestoPeer), sources: make(map[netip.Prefix]int), routes: make(map[netip.AddrPort]*prestoPeer), senders: make(map[netip.AddrPort]*prestoSender),
 		peerOrder: list.New(), assemblyOrder: list.New(), assemblies: make(map[prestoAssemblyKey]*prestoAssembly), hashSeed: maphash.MakeSeed(),
 	}
@@ -143,6 +165,7 @@ func (c *prestoPacketConn) PrestoStats() PrestoStats {
 func (c *prestoPacketConn) ReadFrom(out []byte) (int, net.Addr, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
+	nonceSize := c.rx.NonceSize()
 	for {
 		n, addr, err := c.inner.ReadFrom(c.readBuf)
 		if err != nil {
@@ -162,7 +185,7 @@ func (c *prestoPacketConn) ReadFrom(out []byte) (int, net.Addr, error) {
 		}
 		c.stats.ReceivedPackets++
 		c.stats.ReceivedWireBytes += uint64(max(0, n))
-		if !ok || n < prestoOverhead || n > prestoWireMax || (!c.opts.Server && ap != c.remote) {
+		if !ok || n < c.frameOverhead || n > prestoWireMax || (!c.opts.Server && ap != c.remote) {
 			c.stats.MalformedDrops++
 			c.mu.Unlock()
 			continue
@@ -173,7 +196,7 @@ func (c *prestoPacketConn) ReadFrom(out []byte) (int, net.Addr, error) {
 			continue
 		}
 		c.mu.Unlock()
-		plain, err := c.rx.Open(c.plainBuf[:0], c.readBuf[:prestoNonce], c.readBuf[prestoNonce:n], nil)
+		plain, err := c.rx.Open(c.plainBuf[:0], c.readBuf[:nonceSize], c.readBuf[nonceSize:n], nil)
 		c.mu.Lock()
 		if c.closed {
 			c.mu.Unlock()
@@ -184,7 +207,7 @@ func (c *prestoPacketConn) ReadFrom(out []byte) (int, net.Addr, error) {
 			c.mu.Unlock()
 			continue
 		}
-		h, payload, err := decodePrestoHeader(plain)
+		h, payload, err := decodePrestoHeader(plain, nonceSize)
 		if err != nil || (c.acceptSource != nil && !c.acceptSource(ap, h)) {
 			c.stats.MalformedDrops++
 			c.mu.Unlock()
@@ -248,7 +271,7 @@ func (c *prestoPacketConn) sender(ap netip.AddrPort, now time.Time) (*prestoSend
 		if s.session == ([16]byte{}) {
 			return nil, errors.New("presto: invalid random session")
 		}
-		s.grammar = newPrestoGrammar(c.genome, seed)
+		s.grammar = newPrestoGrammar(c.genome, seed, c.frameOverhead)
 		c.senders[ap] = s
 	}
 	s.used = now
@@ -304,9 +327,11 @@ func (c *prestoPacketConn) seal(h prestoHeaderFields, payload []byte, wire int) 
 	if _, err := rand.Read(buf); err != nil {
 		return nil, err
 	}
-	h.encode(buf[prestoNonce:])
-	copy(buf[prestoNonce+prestoHeader:], payload)
-	return c.tx.Seal(buf[:prestoNonce], buf[:prestoNonce], buf[prestoNonce:wire-16], nil), nil
+	nonce := buf[:c.tx.NonceSize()]
+	plain := buf[len(nonce) : wire-c.tx.Overhead()]
+	h.encode(plain)
+	copy(plain[prestoHeader:], payload)
+	return c.tx.Seal(nonce, nonce, plain, nil), nil
 }
 
 func (c *prestoPacketConn) WriteTo(in []byte, addr net.Addr) (int, error) {
@@ -369,7 +394,7 @@ func (c *prestoPacketConn) WriteTo(in []byte, addr net.Addr) (int, error) {
 		if err := c.writeWire(wire, addr, false); err != nil {
 			return 0, err
 		}
-		padding += part.wire - prestoOverhead - part.size
+		padding += part.wire - c.frameOverhead - part.size
 		gap := s.grammar.gap(part.mode)
 		if bulk && gap > 0 && !s.pacing.keep(gap) {
 			gap = 0

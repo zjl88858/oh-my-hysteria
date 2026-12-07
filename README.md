@@ -2,9 +2,11 @@
 
 oh-my-hysteria（OMHY）是 [Hysteria 2](https://hysteria.network/zh/) 的增强版。它保留了原有的代理方式和分享链接，主要扩展了两件事：**混淆**决定数据以什么样的包发出去，**拥塞控制**决定网络还能承受多快的发送速度。两者可以分别选择；默认使用 BBR，不启用额外混淆。
 
-**v1.4.0**（Release）使用 Go 1.27.4，支持[强制混合后量子密钥交换](#强制后量子密钥交换)、[用本地 CA 签发和验证 ML-DSA 证书](#ml-dsa-证书)，并新增 `prestokmac` 和 `prestolitekmac` 两种[混淆模式](#混淆配置)。三项功能可以分别启用。
+**v1.4.1** 新增 [Goanna](docs/goanna.md)，为 QUIC 长首部数据报添加 RaptorQ 修复片，降低丢包对较大 PQC 握手的影响；短首部业务包仍一进一出。[Presto 的四种 AEGIS-128X2 变体](docs/presto.md#aegis-变体)则保留标准或 Lite 调度，可选 HKDF 或 KMAC 派生，不发送修复片。
 
-[下载已发布版本](https://github.com/zjl88858/oh-my-hysteria/releases) · [v1.4.0 发布说明](docs/release-v1.4.0.md) · [混淆配置](#混淆配置) · [拥塞控制](#拥塞控制) · [更新日志](CHANGELOG.md)
+[ML-DSA 签发工具](#ml-dsa-证书)支持设置服务端证书和新 CA 的有效期，并可将多个域名、通配符和 IP 写入一张证书。已有 v1.4.0 配置和 CA 可继续使用；[强制混合后量子密钥交换](#强制后量子密钥交换)仍可独立配置。
+
+[下载已发布版本](https://github.com/zjl88858/oh-my-hysteria/releases) · [v1.4.1 发布说明](docs/release-v1.4.1.md) · [混淆配置](#混淆配置) · [拥塞控制](#拥塞控制) · [更新日志](CHANGELOG.md)
 
 ## 强制后量子密钥交换
 
@@ -36,10 +38,19 @@ quic:
 oh-my-hysteria cert mldsa "My CA" proxy.example.com 65
 ```
 
-首次运行会创建一个有效期 10 年的自签名根 CA，再签发域名证书。命令会打印可直接复制的服务端和客户端 `tls:` 配置：
+首次运行会创建自签名根 CA，再签发服务端证书。默认 CA 有效期为 10 个日历年，服务端证书有效期为 365 天。命令会打印两张证书的实际到期时间，以及可直接复制的服务端和客户端 `tls:` 配置：
 
 - **服务端**：部署本次新生成的 `omhy-mldsa-*/server.crt` 和 `server.key`，使用输出的 `tls.cert`、`tls.key`（跨机器部署时调整路径）。不需要 ACME，也不需要部署 CA 私钥。
 - **客户端**：通过可信渠道复制输出的 `tls.mldsaCA` 和 `tls.sni`。`mldsaCA` 是包含 CA 公钥的完整公开根证书（单行 Base64URL），只在这份配置中受信任，不修改系统根列表。客户端自动使用原生 TLS，验证证书链、域名、有效期和服务端 ML-DSA 公钥；与 `tls.insecure: true` 或另一份 `tls.ca` 配置冲突时会报错。
+
+**多域名与通配符（Flex SSL）**：一张证书可以同时覆盖主域名、其他域名、通配符和 IP。主域名仍填具体 DNS 名，自动写入 SAN 并用作配置示例中的 `sni`。额外名称用 `--san`，可重复，也可用逗号分隔：
+
+```sh
+oh-my-hysteria cert mldsa "Edge CA" proxy.example.com 65 --valid-for 90d --ca-valid-for 5y --san "api.example.net,*.edge.example.org" --san "192.0.2.10,2001:db8::10"
+```
+
+- `--valid-for` 设置本次服务端证书有效期；`--ca-valid-for` 只设置**新建** CA 的有效期。同名 CA 已存在时继续使用原根，服务端证书最晚与它同时到期。两项均支持整天（`90d`）、日历年（`5y`）或 Go 时长（`36h`），最短 1 秒。
+- `*.edge.example.org` 匹配 `one.edge.example.org`，不匹配 `edge.example.org` 或 `a.b.edge.example.org`。要覆盖根域名，请把它单独加入 `--san`。客户端验证时使用实际主机名，不填 `*`。IP 地址写入 IP SAN。续签时请再次列出本次要覆盖的名称。
 
 续签或给其他域名签发时，重新使用同一个 CA 名称即可：
 
@@ -48,7 +59,7 @@ oh-my-hysteria cert mldsa "My CA" proxy.example.com 65
 oh-my-hysteria cert mldsa "My CA" second.example.com 87
 ```
 
-CA 名称区分大小写。首次的参数集决定 CA 密钥，后续的参数集只决定新域名证书的密钥。每次都输出到新的目录，不覆盖正在使用的证书；域名证书有效期为 365 天且不超过 CA 到期时间。同一 CA 续签后客户端的信任值不变。CA 存放在当前用户的配置目录 `oh-my-hysteria/mldsa-ca` 下；用 `--ca-dir` 可指定存储位置。换机时备份和恢复命令打印的 CA 目录（含 `ca.crt` 和 `ca.key`）；只有同名而没有原密钥，不能延续原有信任。
+CA 名称区分大小写。首次的参数集决定 CA 密钥，后续的参数集只决定新域名证书的密钥。每次都输出到新的目录，不覆盖正在使用的证书。同一 CA 续签后客户端的信任值不变。CA 存放在当前用户的配置目录 `oh-my-hysteria/mldsa-ca` 下；用 `--ca-dir` 可指定存储位置。换机时备份和恢复命令打印的 CA 目录（含 `ca.crt` 和 `ca.key`）；只有同名而没有原密钥，不能延续原有信任。
 
 已有私有 CA 文件时也可用 `tls.ca: /path/to/ca.crt` 配合 `tls.requireMLDSA: true`。单独设置 `requireMLDSA` 则沿用默认信任根，并强制服务端叶证书使用 ML-DSA。此策略独立于 `quic.requirePQC` / `quic.pqcGroup`；需要同时约束签名和密钥交换时可一起配置。文本分享链接保留内联根证书和签名要求；含完整 ML-DSA 根证书的链接放不进单个二维码。
 
@@ -62,13 +73,18 @@ CA 名称区分大小写。首次的参数集决定 CA 密钥，后续的参数�
 - **[Blink](docs/blink.md)** 给每个包加上接收方可以验证的封装，再随机补入少量字节。这样即使原始数据一样长，发出去的包也可以不同长。你可以限定最多补多少、是否拆包，以及客户端在开头发几个不带业务数据的包；上限越小，对流量的影响越可控。
 - **[Presto](docs/presto.md)** 改的是一串包之间的关系。密码决定一套规则，例如大包之后更可能接什么长度的包、连续发多少包后稍停一下。每次连接都按这套规则重新抽样，再通过拆分和填充调整包长。因此，同一密码下的流量有相似的节奏，但不会重播同一串包。代价是额外流量，以及两批包之间的短暂等待。
 - **[PrestoKMAC](docs/presto.md#编译与采样)**（`prestokmac`）只把 Presto 的 HKDF-SHA256 换成 KMAC256-KDF，用它从密码派生双向认证密钥和控制包长、节奏的参数。封包、分片、填充和调度规则与 Presto 相同。
+- **[PrestoAegis](docs/presto.md#aegis-变体)**（`prestoaegis`）用 AEGIS-128X2 逐片认证加密，沿用 Presto 的 HKDF-SHA256、分片规则和完整发送节奏，每片固定封装为 76 字节。
+- **[PrestoAegisKMAC](docs/presto.md#aegis-变体)**（`prestoaegiskmac`）用 KMAC256-KDF 派生双向 AEGIS 密钥和流量参数；使用标准 Presto 调度，每片固定封装仍为 76 字节。
 - **[PrestoLite](docs/prestolite.md)** 保留 Presto 的逐片认证、分片和填充。只有持续传大包时才跳过部分原定停顿；握手和小包仍按原节奏发送，代价是大流的时序混淆变弱。
 - **[PrestoLiteKMAC](docs/prestolite.md)**（`prestolitekmac`）使用 KMAC256-KDF 派生密钥和流量参数，沿用 PrestoLite 的调度规则。它和 `prestokmac` 都只用一个 UDP 端口，区别在于 Lite 版在持续传大包时减少停顿。
+- **[PrestoLiteAegis](docs/prestolite.md)**（`prestoliteaegis`）使用同样的 AEGIS-128X2 封装，在持续传大包时按 PrestoLite 规则减少停顿。
+- **[PrestoLiteAegisKMAC](docs/prestolite.md)**（`prestoliteaegiskmac`）将 KMAC256-KDF 和 AEGIS-128X2 配合 Lite 调度使用。所有 Presto 变体都只需单个 UDP 端口，不发送 Goanna 的修复包。
 - **[NetFront](docs/netfront.md)** 在 Presto 的基础上，让一个主端口承担大部分通信，另外两三个端口间歇地交换小包。例如，一路像有人按下语音键，说几句又停下；另一路像偶尔上报一次状态。密码决定各端口偏向哪种节奏，每次连接再抽样，不按固定比例分包。副路通过双向验证后可携带真实小帧；如果只有大包，大包继续走主路，有余额才另发小包。代价是额外的 UDP 端口和流量。
 - **[NetFrontLite](docs/netfrontlite.md)**（`netfrontlite`）在主端口持续传大包时减少停顿，并保留 NetFront 的两到三个 UDP 副端口。副路通过双向验证后可承载小帧；两端需按相同顺序配置 `extraPorts`。
 
 ### 重新组合数据，或为丢包留一份修复材料
 
+- **[Goanna](docs/goanna.md)** 把每个 QUIC 长首部数据报独立编码为两个源符号和一个 RaptorQ 修复符号，三个包各自加密认证，到达任意两个即可还原。短首部数据报只发一个包，固定增加 32 字节。适合希望保护较大握手、但不想为整个文件传输持续发送修复包的配置。
 - **[Servo](docs/servo.md)** 改变原始数据报和外层包之间的边界。例如，一个外层包可以同时装下上一条数据的尾部和下一条的开头；接收端再把它们分别拼回去。这样，连续到来的小包可以分摊封装开销，不必靠填充凑长度。代价是发送端会短暂等待下一份数据；如果只有一个孤立小包，就没有其他数据能和它分摊。
 - **[Tasman](docs/tasman.md)** 把几毫秒内到来的数据凑成一组，切成等宽的片，按密码选定的节奏分批发送。它还可以用同组数据算出修复片：如果丢了一片数据，但其余数据和一片修复片都到了，接收端就能算回缺失的那一片，不必等 QUIC 重传。Tasman 按约两倍输入数据量安排发送，先给真实数据留足空间，有余量才加修复片或填充。这个比例不是每包的上限：对只有几个字节的消息，光是包头就可能比数据本身还长。
 
@@ -81,6 +97,22 @@ CA 名称区分大小写。首次的参数集决定 CA 密钥，后续的参数�
 ### 如何配置
 
 不启用混淆时，省略 `obfs` 即可。要启用，在客户端和服务端配置的顶层各放**一段**下面的 YAML，两端选择同一种模式。把示例 `password` 换成同一个随机混淆密码，与登录密码 `auth` 分开。可用 `python -c "import secrets; print(secrets.token_urlsafe(32))"` 生成密码。共同部署要求详见[混淆选型指南](docs/obfuscation.md)。
+
+<details>
+<summary>Goanna · AEGIS-128X2，握手用 RaptorQ 修复</summary>
+
+```yaml
+obfs:
+  type: goanna
+  goanna:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+quic:
+  requirePQC: true
+```
+
+两端使用支持 CGO 的构建、同一密码和单一 UDP 端口。`requirePQC` 是独立的密钥交换策略；证书仍按 TLS 配置验证。已设置 `quic` 的配置请将上面的字段合并到现有段中。
+
+</details>
 
 <details>
 <summary>Salamander · 只需密码</summary>
@@ -163,6 +195,30 @@ obfs:
 </details>
 
 <details>
+<summary>PrestoAegis · AEGIS-128X2，标准版节奏</summary>
+
+```yaml
+obfs:
+  type: prestoaegis
+  prestoaegis:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
+
+</details>
+
+<details>
+<summary>PrestoAegisKMAC · AEGIS-128X2 + KMAC256-KDF，标准版节奏</summary>
+
+```yaml
+obfs:
+  type: prestoaegiskmac
+  prestoaegiskmac:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
+
+</details>
+
+<details>
 <summary>NetFront · 主端口之外，再配置两到三个 UDP 端口</summary>
 
 ```yaml
@@ -202,6 +258,30 @@ obfs:
 ```
 
 两端都选 `prestolitekmac`。分享链接会保留所选类型，不会回退到 `prestolite` 或 `prestokmac`。
+
+</details>
+
+<details>
+<summary>PrestoLiteAegis · AEGIS-128X2，Lite 大流调度</summary>
+
+```yaml
+obfs:
+  type: prestoliteaegis
+  prestoliteaegis:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
+
+</details>
+
+<details>
+<summary>PrestoLiteAegisKMAC · AEGIS-128X2 + KMAC256-KDF，Lite 大流调度</summary>
+
+```yaml
+obfs:
+  type: prestoliteaegiskmac
+  prestoliteaegiskmac:
+    password: "REPLACE-WITH-AT-LEAST-32-RANDOM-BYTES"
+```
 
 </details>
 
@@ -321,13 +401,13 @@ congestion:
 
 常规客户端、服务端和证书配置见 [Hysteria 2 官方指南](https://hysteria.network/zh/)。OMHY 沿用 `hy2://` / `hysteria2://` 分享链接；`share -c client.yaml --qr` 可从客户端配置生成链接和二维码，二者都包含登录凭证。
 
-从源码构建使用 Go 1.27.4、Python 3.11+，并保留仓库中的 `third_party/`：
+从源码构建使用 Go 1.27.4、Python 3.11+ 和目标平台的 C 编译器，并保留仓库中的 `third_party/`。构建脚本默认启用 CGO；Windows 可使用 MSYS2 MinGW-w64 GCC，交叉编译时按目标设置 `CC`。显式设置 `CGO_ENABLED=0` 仍可构建其余模式；Goanna 和所有使用 AEGIS 的 Presto 变体都需要 CGO。
 
 ```sh
 python hyperbole.py build -r
 ```
 
-本机平台的产物位于 `build/`。也可在源码目录运行 `docker build -t oh-my-hysteria:1.4.0 .` 构建服务端镜像。各版本的变更见[更新日志](CHANGELOG.md)；v1.3.1 的吞吐和互通结果见 [Lite 实测](docs/network-test-lite-2026-11-20.md)。
+本机平台的产物位于 `build/`。也可在源码目录运行 `docker build -t oh-my-hysteria:1.4.1 .` 构建服务端镜像。各版本的变更见[更新日志](CHANGELOG.md)；v1.3.1 的吞吐和互通结果见 [Lite 实测](docs/network-test-lite-2026-11-20.md)。
 
 本项目沿用 Hysteria v2.14.0 的表达式访问规则（ACL）和 UDP 转发优化，传输层使用带 OMHY 扩展的[本地 quic-go 分支](third_party/quic-go/OHMY-FORK.md)。
 

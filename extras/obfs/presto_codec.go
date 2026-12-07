@@ -7,13 +7,16 @@ import (
 	"encoding/binary"
 	"errors"
 
+	"github.com/aegis-aead/go-libaegis/aegis128x2"
+	"github.com/aegis-aead/go-libaegis/common"
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
 const (
-	prestoNonce    = chacha20poly1305.NonceSizeX
+	prestoNonce    = chacha20poly1305.NonceSizeX // XChaCha variants and NetFront
+	prestoTag      = 16                          // both AEADs use a 128-bit tag
 	prestoHeader   = 44
-	prestoOverhead = prestoNonce + prestoHeader + chacha20poly1305.Overhead
+	prestoOverhead = prestoNonce + prestoHeader + prestoTag
 	prestoInnerMax = 1200
 	prestoWireMax  = 1232
 	prestoCover    = 1
@@ -32,12 +35,23 @@ type prestoHeaderFields struct {
 }
 
 func (v prestoVariant) prestoCiphers(password []byte, server bool) (cipher.AEAD, cipher.AEAD, error) {
+	keySize := chacha20poly1305.KeySize
+	label := "aead/"
+	newCipher := chacha20poly1305.NewX
+	if v&prestoAegis != 0 {
+		if !common.Available {
+			return nil, nil, errors.New("AEGIS-128X2 requires a build with CGO_ENABLED=1")
+		}
+		keySize = aegis128x2.KeySize
+		label = "aegis128x2/aead/"
+		newCipher = func(key []byte) (cipher.AEAD, error) { return aegis128x2.New(key, prestoTag) }
+	}
 	makeCipher := func(direction string) (cipher.AEAD, error) {
-		key, err := v.derive(password, v.authLabel("aead/"+direction), 32)
+		key, err := v.derive(password, v.authLabel(label+direction), keySize)
 		if err != nil {
 			return nil, err
 		}
-		return chacha20poly1305.NewX(key)
+		return newCipher(key)
 	}
 	c2s, err := makeCipher("client-to-server")
 	if err != nil {
@@ -65,7 +79,7 @@ func (h prestoHeaderFields) encode(out []byte) {
 
 // Only called after authentication. Grammar is send-side policy: receivers
 // cannot require Markov synchronization across packet loss and reordering.
-func decodePrestoHeader(in []byte) (prestoHeaderFields, []byte, error) {
+func decodePrestoHeader(in []byte, nonceSize int) (prestoHeaderFields, []byte, error) {
 	var h prestoHeaderFields
 	if len(in) < prestoHeader || in[41] != 1 || in[42] != 0 || in[43] != 0 {
 		return h, nil, errPrestoFrame
@@ -82,7 +96,7 @@ func decodePrestoHeader(in []byte) (prestoHeaderFields, []byte, error) {
 		return h, nil, errPrestoFrame
 	}
 	if h.kind == prestoCover {
-		if h.total != 0 || h.offset != 0 || h.size != 0 || h.index != 0 || h.count != 1 || len(in)+prestoNonce+16 > 160 {
+		if h.total != 0 || h.offset != 0 || h.size != 0 || h.index != 0 || h.count != 1 || len(in)+nonceSize+prestoTag > 160 {
 			return h, nil, errPrestoFrame
 		}
 	} else if h.kind != 0 || h.total == 0 || h.total > prestoInnerMax || h.size == 0 || int(h.offset)+int(h.size) > int(h.total) || int(h.count) > int(h.total) || (h.count == 1 && (h.offset != 0 || h.size != h.total)) {

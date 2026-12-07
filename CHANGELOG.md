@@ -1,5 +1,25 @@
 # Changelog
 
+## v1.4.1 (Release)
+
+- Extend `cert mldsa` with `--valid-for`, `--ca-valid-for` (new CAs only),
+  and repeatable `--san` for multi-domain certificates mixing exact DNS names,
+  single-label wildcards and IPs. Print the actual CA and leaf expiry dates.
+  The original three-argument command and existing CA trust anchors still work.
+- Add [Goanna](docs/goanna.md), a single-port AEGIS-128X2 mode for lossy
+  PQC handshakes. RaptorQ protects each long-header QUIC datagram with two
+  source symbols and one repair symbol. Short-header traffic stays one UDP
+  datagram per write, with 32 bytes of overhead. Share links retain `goanna`
+  and existing PQC / certificate settings independently.
+- Native builds and the Docker builder enable CGO for the bundled libaegis.
+  Cross-builds with AEGIS modes need a C compiler for the target.
+- Add `prestoaegis` and `prestoliteaegis` to both peers and share links.
+  They keep Presto / PrestoLite scheduling and HKDF-SHA256, using
+  AEGIS-128X2 with mode-specific keys and 76 bytes of fixed overhead per fragment.
+- Add `prestoaegiskmac` and `prestoliteaegiskmac` as KMAC256-KDF variants of
+  those modes, including share-link support. KMAC derives both the 16-byte
+  directional AEGIS keys and the 128-byte directional traffic parameters.
+
 ## v1.4.0 (Release)
 
 - Add `prestokmac` and `prestolitekmac`: the existing Presto and PrestoLite

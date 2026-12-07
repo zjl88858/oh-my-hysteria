@@ -14,9 +14,11 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/aegis-aead/go-libaegis/common"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/zjl88858/oh-my-hysteria/core/v2/client"
@@ -64,6 +66,10 @@ func TestPrestoTLSAndTransfer(t *testing.T) {
 		{"prestolite-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestolite"},
 		{"prestokmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestokmac"},
 		{"prestolitekmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestolitekmac"},
+		{"prestoaegis-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestoaegis"},
+		{"prestoliteaegis-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestoliteaegis"},
+		{"prestoaegiskmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestoaegiskmac"},
+		{"prestoliteaegiskmac-ipv4", "udp4", "127.0.0.1:0", "presto-integration-random-test-A-32+", "prestoliteaegiskmac"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := viper.New()
@@ -75,6 +81,13 @@ func TestPrestoTLSAndTransfer(t *testing.T) {
 			require.NoError(t, settings.Unmarshal(&source))
 			sf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, wrap: s.wrapObfs}
 			pc, err := sf.New(nil)
+			if !common.Available && strings.Contains(tc.kind, "aegis") {
+				require.ErrorContains(t, err, "CGO_ENABLED=1")
+				cf := &prestoIntegrationFactory{network: tc.network, listen: tc.listen, wrap: source.wrapObfs}
+				_, err = cf.New(nil)
+				require.ErrorContains(t, err, "CGO_ENABLED=1")
+				return
+			}
 			if tc.network == "udp6" && err != nil {
 				t.Skipf("IPv6 unavailable: %v", err)
 			}

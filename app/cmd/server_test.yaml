@@ -39,6 +39,16 @@ obfs:
     password: prestokmac-config-fixture-test-only-secret
   prestolitekmac:
     password: prestolitekmac-config-fixture-test-only-secret
+  prestoaegis:
+    password: prestoaegis-config-fixture-test-only-secret
+  prestoliteaegis:
+    password: prestoliteaegis-config-fixture-test-only-secret
+  prestoaegiskmac:
+    password: prestoaegiskmac-config-fixture-test-only-secret
+  prestoliteaegiskmac:
+    password: prestoliteaegiskmac-config-fixture-test-only-secret
+  goanna:
+    password: goanna-config-fixture-test-only-secret
   netfront:
     password: netfront-config-fixture-test-only-secret
     extraPorts: [4011, 4012]

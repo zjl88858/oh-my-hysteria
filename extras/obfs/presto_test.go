@@ -33,11 +33,12 @@ func newPrestoTest(t testing.TB, server bool) (*prestoPacketConn, *blinkTestConn
 }
 
 func prestoTestFrame(aead cipher.AEAD, h prestoHeaderFields, payload []byte, pad int) []byte {
-	out := make([]byte, prestoOverhead+len(payload)+pad)
-	_, _ = rand.Read(out[:prestoNonce])
-	h.encode(out[prestoNonce:])
-	copy(out[prestoNonce+prestoHeader:], payload)
-	return aead.Seal(out[:prestoNonce], out[:prestoNonce], out[prestoNonce:len(out)-16], nil)
+	nonce := make([]byte, aead.NonceSize())
+	_, _ = rand.Read(nonce)
+	plain := make([]byte, prestoHeader+len(payload)+pad)
+	h.encode(plain)
+	copy(plain[prestoHeader:], payload)
+	return aead.Seal(nonce, nonce, plain, nil)
 }
 
 func prestoTestHeader() prestoHeaderFields {
@@ -61,7 +62,7 @@ func TestPrestoCompilerAndPlanner(t *testing.T) {
 		g, err := prestoStandard.compilePrestoGenome(key[:], password%2 == 0)
 		require.NoError(t, err)
 		seed := sha256.Sum256([]byte(fmt.Sprintf("runtime-seed-%d", password)))
-		s := newPrestoGrammar(g, seed)
+		s := newPrestoGrammar(g, seed, prestoOverhead)
 		seen[fmt.Sprint(g)] = true
 		for size := 1; size <= 1200; size++ {
 			p := s.plan(size)
@@ -138,7 +139,7 @@ func TestPrestoAuthenticationAndCodec(t *testing.T) {
 	wire := prestoTestFrame(tx, h, []byte("secret"), 32)
 	plain, err := srx.Open(nil, wire[:prestoNonce], wire[prestoNonce:], nil)
 	require.NoError(t, err)
-	got, payload, err := decodePrestoHeader(plain)
+	got, payload, err := decodePrestoHeader(plain, prestoNonce)
 	require.NoError(t, err)
 	require.Equal(t, h, got)
 	require.Equal(t, []byte("secret"), payload)
@@ -157,7 +158,7 @@ func TestPrestoAuthenticationAndCodec(t *testing.T) {
 		require.Error(t, err)
 	}
 	for _, size := range []int{0, 1, 43} {
-		_, _, err = decodePrestoHeader(make([]byte, size))
+		_, _, err = decodePrestoHeader(make([]byte, size), prestoNonce)
 		require.Error(t, err)
 	}
 	for _, change := range []func([]byte){
@@ -166,22 +167,22 @@ func TestPrestoAuthenticationAndCodec(t *testing.T) {
 	} {
 		bad := bytes.Clone(plain)
 		change(bad)
-		_, _, err = decodePrestoHeader(bad)
+		_, _, err = decodePrestoHeader(bad, prestoNonce)
 		require.Error(t, err)
 	}
 	h = prestoHeaderFields{session: [16]byte{1}, born: 1, count: 1, kind: prestoCover}
 	buf := make([]byte, prestoHeader)
 	h.encode(buf)
-	_, _, err = decodePrestoHeader(buf)
+	_, _, err = decodePrestoHeader(buf, prestoNonce)
 	require.NoError(t, err)
 	h.total = 1
 	h.encode(buf)
-	_, _, err = decodePrestoHeader(buf)
+	_, _, err = decodePrestoHeader(buf, prestoNonce)
 	require.Error(t, err)
 	h.total = 0
 	buf = make([]byte, prestoHeader+80)
 	h.encode(buf)
-	_, _, err = decodePrestoHeader(buf)
+	_, _, err = decodePrestoHeader(buf, prestoNonce)
 	require.Error(t, err)
 }
 
@@ -482,7 +483,7 @@ func FuzzPrestoDecode(f *testing.F) {
 		if len(in) > 2048 {
 			in = in[:2048]
 		}
-		h, p, err := decodePrestoHeader(in)
+		h, p, err := decodePrestoHeader(in, prestoNonce)
 		if err == nil && (len(p) != int(h.size) || h.count > 4 || h.index >= h.count || int(h.offset)+int(h.size) > 1200) {
 			t.Fatal("invalid accepted header")
 		}
@@ -569,7 +570,7 @@ func BenchmarkPrestoPlanner(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	s := newPrestoGrammar(g, sha256.Sum256([]byte("benchmark-runtime-seed")))
+	s := newPrestoGrammar(g, sha256.Sum256([]byte("benchmark-runtime-seed")), prestoOverhead)
 	b.ReportAllocs()
 	b.SetBytes(1200)
 	b.ResetTimer()

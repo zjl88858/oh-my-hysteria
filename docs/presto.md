@@ -54,7 +54,7 @@ HKDF-SHA256 的四个独立 info 域为 `aead/client-to-server`、`aead/server-t
 | --- | --- |
 | 内层 / 外层上限 | 1200 字节 / 1232 字节 UDP payload |
 | 分片 | 最多 4 个不等长片，独立认证 |
-| 固定认证封装 | 每片 84 字节 |
+| 固定认证封装 | XChaCha20-Poly1305 每片 84 字节；AEGIS-128X2 每片 76 字节 |
 | 填充 | 每内层数据报最多其长度的 1/3，且每片最多 512 字节 |
 | 客户端前导 | 每发送会话最多 4 包，合计最多 768 字节 |
 | 服务端前导 | 建立认证回包路由后发送 cover 帧，最多 3 包 / 480 字节 |
@@ -65,7 +65,7 @@ HKDF-SHA256 的四个独立 info 域为 `aead/client-to-server`、`aead/server-t
 
 ## 报文与接收
 
-每片格式为 `nonce[24] || XChaCha20-Poly1305(header || payload || padding)`。
+原版和 KMAC 版的每片格式为 `nonce[24] || XChaCha20-Poly1305(header || payload || padding)`。
 没有明文协议编号、长度头或 genome 标识。44 字节加密头如下，整数为 big-endian：
 
 | 偏移 | 长度 | 内容 |
@@ -95,6 +95,20 @@ HKDF-SHA256 的四个独立 info 域为 `aead/client-to-server`、`aead/server-t
 | 重放窗口 | 256 消息 |
 
 会话重组槽满时仅淘汰自身最旧未完成项；发送会话空闲 1 分钟或存活 10 分钟后轮换。
+
+## Aegis 变体
+
+| 派生方式 | 标准 Presto 调度 | Lite 大流调度 |
+| --- | --- | --- |
+| HKDF-SHA256 | `prestoaegis` | `prestoliteaegis` |
+| KMAC256-KDF | `prestoaegiskmac` | `prestoliteaegiskmac` |
+
+四种模式均保留各自的调度、重放检查与重组规则。两端须使用支持 CGO 的构建，选择相同类型，并在同名 YAML 段设置密码。分享链接字段仍为 `obfs=<类型>&obfs-password=...`，不协商或回退到其他模式。
+
+- 标准版密钥标签为 `aegis128x2/aead/<方向>`，Lite 版为 `lite/aegis128x2/aead/<方向>`；流量参数标签均为 `genome/<方向>`。方向是 `client-to-server` 或 `server-to-client`。
+- HKDF 版使用 ASCII `oh-my-hysteria/presto/v1` 作为 salt、标签作为 info。KMAC 版按[上文的定长 KMAC256-KDF](#编译与采样)使用相同 ASCII 串作为 `X`、标签作为 `S`。AEGIS 密钥直接派生 **128 位**，不截断 256 位 KMAC 输出；流量参数直接派生 **1024 位**。因此同密码、同方向下，KMAC 版与 `prestokmac` 使用相同的包长与节奏参数，但 AEAD 密钥和帧不能混用。
+- 每片为 `nonce[16] || AEGIS-128X2(header || payload || padding)`，随机 nonce，16 字节标签，无附加数据。44 字节加密头布局不变。规划分片时以 76 字节固定开销计算可用容量，所以同一目标包长下可多装 8 字节；实际外层长度仍受填充和分片影响。
+- 前导、填充预算、1200/1232 字节内外层上限沿用各自基础模式。所有 Presto 变体均不使用 Goanna 的 RaptorQ 编码。
 
 ## 验证摘要
 

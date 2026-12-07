@@ -5,6 +5,7 @@ go 1.27.4
 replace github.com/apernet/quic-go => ../third_party/quic-go
 
 require (
+	github.com/aegis-aead/go-libaegis v0.2.16
 	github.com/apernet/quic-go v0.65.1-0.20261109005002-2895f039137a
 	github.com/database64128/tfo-go/v2 v2.3.3
 	github.com/expr-lang/expr v1.17.8
@@ -14,6 +15,7 @@ require (
 	github.com/pion/stun/v3 v3.1.6
 	github.com/stretchr/testify v1.12.1
 	github.com/txthinking/socks5 v0.0.0-20230325130024-4230056ae301
+	github.com/xssnick/raptorq v1.6.0
 	github.com/zjl88858/oh-my-hysteria/core/v2 v2.0.0-00010101000000-000000000000
 	golang.org/x/crypto v0.54.0
 	golang.org/x/net v0.57.0

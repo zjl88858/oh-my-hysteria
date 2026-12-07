@@ -8,14 +8,19 @@ import "time"
 type prestoVariant uint8
 
 const (
-	prestoStandard prestoVariant = iota
-	prestoLite
-	prestoKMAC
-	prestoLiteKMAC
+	prestoStandard prestoVariant = 0
+	prestoLite     prestoVariant = 1 << 0
+	prestoKMAC     prestoVariant = 1 << 1
+	prestoAegis    prestoVariant = 1 << 2
+
+	prestoLiteKMAC      = prestoLite | prestoKMAC
+	prestoLiteAegis     = prestoLite | prestoAegis
+	prestoAegisKMAC     = prestoAegis | prestoKMAC
+	prestoLiteAegisKMAC = prestoLite | prestoAegis | prestoKMAC
 )
 
 func (v prestoVariant) isLite() bool {
-	return v == prestoLite || v == prestoLiteKMAC
+	return v&prestoLite != 0
 }
 
 // Keep the password-derived length grammar (and NetFront lane roles), but

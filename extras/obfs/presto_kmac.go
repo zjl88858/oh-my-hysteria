@@ -8,7 +8,7 @@ import (
 )
 
 // SP 800-108r1 §4.4: KMAC256(key, context, 8*size, label), with fixed
-// output length (not KMACXOF). Only called at setup, for 32 or 128 bytes.
+// output length (not KMACXOF). Only called at setup, for 16, 32 or 128 bytes.
 func kmac256KDF(key []byte, context, label string, size int) []byte {
 	const rate = 136 // cSHAKE256 rate in bytes
 	h := sha3.NewCSHAKE256([]byte("KMAC"), []byte(label))

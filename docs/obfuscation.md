@@ -9,10 +9,13 @@ Hysteria2 / QUIC / TLS 完成。功能状态见 [README](../README.md#混淆配�
 | --- | --- | --- |
 | Salamander | 数据报混淆 | 固定封装开销 |
 | Gecko | Salamander 加握手分片与填充 | 握手阶段增加包数 |
+| [Goanna](goanna.md) | AEGIS-128X2 封装，QUIC 长首部数据报使用 2+1 RaptorQ | 长首部每包变三包，短首部每包增加 32 字节；需要 CGO |
 | [Blink](blink.md) | 认证封装、填充、可选分片 | 填充和分片开销 |
 | [Presto / PrestoKMAC](presto.md) | 密码派生包长、转移和突发节奏；KMAC 版使用 KMAC256-KDF | 填充、分片及短暂发送间隔 |
 | [NetFront](netfront.md) | 主端口使用 Presto，两三个副端口按各自节奏承载经验证的小帧 | 额外 UDP 端口、路径验证与小包封装 |
 | [PrestoLite / PrestoLiteKMAC](prestolite.md) | 保留 Presto 的包长与分片规则，连续大包少等；KMAC 版使用 KMAC256-KDF | 大流时序混淆较弱；仍有分片与填充开销 |
+| [PrestoAegis / PrestoLiteAegis](presto.md#aegis-变体) | AEGIS-128X2 逐片认证，分别使用标准 / Lite 节奏 | 每片 76 字节固定封装，另有填充；需要 CGO |
+| [PrestoAegisKMAC / PrestoLiteAegisKMAC](presto.md#aegis-变体) | KMAC256-KDF 派生密钥和流量参数，AEGIS-128X2 逐片认证，分别使用标准 / Lite 节奏 | 固定封装同为 76 字节，另有填充；需要 CGO |
 | [NetFrontLite](netfrontlite.md) | Lite 主路配两三个经验证的小包副端口 | 大流停顿减少，仍需额外端口和流量 |
 | [Trident](trident.md) | 将认证密文编码为密码派生字节码 | 编码膨胀和分片 |
 | [Carakan](carakan.md) | 可调低熵字节谱与纠删修复 | 降熵膨胀及修复冗余 |

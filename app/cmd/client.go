@@ -147,21 +147,26 @@ type clientConfigObfsGecko struct {
 }
 
 type clientConfigObfs struct {
-	Type           string                     `mapstructure:"type"`
-	Salamander     clientConfigObfsSalamander `mapstructure:"salamander"`
-	Gecko          clientConfigObfsGecko      `mapstructure:"gecko"`
-	Blink          configObfsBlink            `mapstructure:"blink"`
-	Presto         configObfsPresto           `mapstructure:"presto"`
-	PrestoLite     configObfsPresto           `mapstructure:"prestolite"`
-	PrestoKMAC     configObfsPresto           `mapstructure:"prestokmac"`
-	PrestoLiteKMAC configObfsPresto           `mapstructure:"prestolitekmac"`
-	NetFront       configObfsNetFront         `mapstructure:"netfront"`
-	NetFrontLite   configObfsNetFront         `mapstructure:"netfrontlite"`
-	Trident        configObfsTrident          `mapstructure:"trident"`
-	Carakan        configObfsCarakan          `mapstructure:"carakan"`
-	Servo          configObfsServo            `mapstructure:"servo"`
-	Tasman         configObfsTasman           `mapstructure:"tasman"`
-	Mariner        configObfsMariner          `mapstructure:"mariner"`
+	Type                string                     `mapstructure:"type"`
+	Salamander          clientConfigObfsSalamander `mapstructure:"salamander"`
+	Gecko               clientConfigObfsGecko      `mapstructure:"gecko"`
+	Goanna              configObfsGoanna           `mapstructure:"goanna"`
+	Blink               configObfsBlink            `mapstructure:"blink"`
+	Presto              configObfsPresto           `mapstructure:"presto"`
+	PrestoLite          configObfsPresto           `mapstructure:"prestolite"`
+	PrestoKMAC          configObfsPresto           `mapstructure:"prestokmac"`
+	PrestoLiteKMAC      configObfsPresto           `mapstructure:"prestolitekmac"`
+	PrestoAegis         configObfsPresto           `mapstructure:"prestoaegis"`
+	PrestoLiteAegis     configObfsPresto           `mapstructure:"prestoliteaegis"`
+	PrestoAegisKMAC     configObfsPresto           `mapstructure:"prestoaegiskmac"`
+	PrestoLiteAegisKMAC configObfsPresto           `mapstructure:"prestoliteaegiskmac"`
+	NetFront            configObfsNetFront         `mapstructure:"netfront"`
+	NetFrontLite        configObfsNetFront         `mapstructure:"netfrontlite"`
+	Trident             configObfsTrident          `mapstructure:"trident"`
+	Carakan             configObfsCarakan          `mapstructure:"carakan"`
+	Servo               configObfsServo            `mapstructure:"servo"`
+	Tasman              configObfsTasman           `mapstructure:"tasman"`
+	Mariner             configObfsMariner          `mapstructure:"mariner"`
 }
 
 type clientConfigTLS struct {
@@ -319,7 +324,7 @@ func (c *clientConfig) fillConnFactory(hyConfig *client.Config) error {
 	}
 	if hyConfig.ServerAddr != nil && hyConfig.ServerAddr.Network() == "udphop" {
 		switch kind := strings.ToLower(c.Obfs.Type); kind {
-		case "presto", "prestolite", "prestokmac", "prestolitekmac":
+		case "presto", "prestolite", "prestokmac", "prestolitekmac", "prestoaegis", "prestoliteaegis", "prestoaegiskmac", "prestoliteaegiskmac", "goanna":
 			return configError{Field: "obfs." + kind, Err: errors.New("does not support port hopping")}
 		}
 	}
@@ -392,6 +397,8 @@ func (c *clientConfig) socketOptions() (*sockopts.SocketOptions, error) {
 
 func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 	switch kind := strings.ToLower(c.Obfs.Type); kind {
+	case "goanna":
+		return c.Obfs.Goanna.wrap(conn, false)
 	case "mariner":
 		return wrapMarinerConfig(conn, c.Obfs.Mariner, false)
 	case "tasman":
@@ -418,6 +425,14 @@ func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 		return c.Obfs.PrestoKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoKMAC)
 	case "prestolitekmac":
 		return c.Obfs.PrestoLiteKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoLiteKMAC)
+	case "prestoaegis":
+		return c.Obfs.PrestoAegis.wrap(conn, false, kind, obfs.WrapPacketConnPrestoAegis)
+	case "prestoliteaegis":
+		return c.Obfs.PrestoLiteAegis.wrap(conn, false, kind, obfs.WrapPacketConnPrestoLiteAegis)
+	case "prestoaegiskmac":
+		return c.Obfs.PrestoAegisKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoAegisKMAC)
+	case "prestoliteaegiskmac":
+		return c.Obfs.PrestoLiteAegisKMAC.wrap(conn, false, kind, obfs.WrapPacketConnPrestoLiteAegisKMAC)
 	case "blink":
 		wrapped, err := obfs.WrapPacketConnBlink(conn, c.Obfs.Blink.options(false))
 		if err != nil {
@@ -665,6 +680,9 @@ func (c *clientConfig) fillFastOpen(hyConfig *client.Config) error {
 func (c *clientConfig) URI() string {
 	q := url.Values{}
 	switch strings.ToLower(c.Obfs.Type) {
+	case "goanna":
+		q.Set("obfs", "goanna")
+		q.Set("obfs-password", c.Obfs.Goanna.Password)
 	case "netfront", "netfrontlite":
 		nf, _ := c.Obfs.netfrontMode()
 		q.Set("obfs", nf.kind)
@@ -697,6 +715,18 @@ func (c *clientConfig) URI() string {
 	case "prestolitekmac":
 		q.Set("obfs", "prestolitekmac")
 		q.Set("obfs-password", c.Obfs.PrestoLiteKMAC.Password)
+	case "prestoaegis":
+		q.Set("obfs", "prestoaegis")
+		q.Set("obfs-password", c.Obfs.PrestoAegis.Password)
+	case "prestoliteaegis":
+		q.Set("obfs", "prestoliteaegis")
+		q.Set("obfs-password", c.Obfs.PrestoLiteAegis.Password)
+	case "prestoaegiskmac":
+		q.Set("obfs", "prestoaegiskmac")
+		q.Set("obfs-password", c.Obfs.PrestoAegisKMAC.Password)
+	case "prestoliteaegiskmac":
+		q.Set("obfs", "prestoliteaegiskmac")
+		q.Set("obfs-password", c.Obfs.PrestoLiteAegisKMAC.Password)
 	case "trident":
 		q.Set("obfs", "trident")
 		q.Set("obfs-password", c.Obfs.Trident.Password)
@@ -858,6 +888,8 @@ func (c *clientConfig) parseURI() error {
 	if obfsType := q.Get("obfs"); obfsType != "" {
 		c.Obfs.Type = obfsType
 		switch strings.ToLower(obfsType) {
+		case "goanna":
+			c.Obfs.Goanna.Password = q.Get("obfs-password")
 		case "netfront":
 			c.Obfs.NetFront = configObfsNetFront{Password: q.Get("obfs-password"), ExtraPorts: parseNetfrontPorts(q["netfront-extra-ports"])}
 		case "netfrontlite":
@@ -880,6 +912,14 @@ func (c *clientConfig) parseURI() error {
 			c.Obfs.PrestoKMAC.Password = q.Get("obfs-password")
 		case "prestolitekmac":
 			c.Obfs.PrestoLiteKMAC.Password = q.Get("obfs-password")
+		case "prestoaegis":
+			c.Obfs.PrestoAegis.Password = q.Get("obfs-password")
+		case "prestoliteaegis":
+			c.Obfs.PrestoLiteAegis.Password = q.Get("obfs-password")
+		case "prestoaegiskmac":
+			c.Obfs.PrestoAegisKMAC.Password = q.Get("obfs-password")
+		case "prestoliteaegiskmac":
+			c.Obfs.PrestoLiteAegisKMAC.Password = q.Get("obfs-password")
 		case "trident":
 			c.Obfs.Trident.Password = q.Get("obfs-password")
 		case "carakan":

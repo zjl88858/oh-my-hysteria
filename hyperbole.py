@@ -277,7 +277,8 @@ def cmd_build(pprof=False, release=False, race=False):
                 print("Unsupported arch for android: %s" % arch)
                 sys.exit(1)
         else:
-            env["CGO_ENABLED"] = "1" if race else "0"  # Race detector requires cgo
+            # Goanna's AEGIS-128X2 binding needs the target's C compiler.
+            env["CGO_ENABLED"] = "1" if race else env.get("CGO_ENABLED", "1")
 
         plat_ldflags = ldflags.copy()
         plat_ldflags.append("-X")

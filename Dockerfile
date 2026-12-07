@@ -10,7 +10,7 @@ WORKDIR /src
 COPY . .
 
 RUN set -ex \
-    && apk add --no-cache python3 \
+    && apk add --no-cache python3 build-base \
     && python3 hyperbole.py build -r \
     && mv ./build/oh-my-hysteria-* /go/bin/oh-my-hysteria
 

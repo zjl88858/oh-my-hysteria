@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aegis-aead/go-libaegis/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -57,7 +58,7 @@ func TestPrestoLiteFullStreamGrammar(t *testing.T) {
 		ap, _, _ := blinkAddress(blinkServerAddr)
 		s, err := c.sender(ap, time.Now())
 		require.NoError(t, err)
-		s.grammar = newPrestoGrammar(c.genome, [32]byte{71, 8, 23})
+		s.grammar = newPrestoGrammar(c.genome, [32]byte{71, 8, 23}, c.frameOverhead)
 		full := bytes.Repeat([]byte{0x40}, 1200)
 		long := bytes.Repeat([]byte{0xc0}, 1200)
 		write := func(b []byte) {
@@ -77,12 +78,19 @@ func TestPrestoLiteFullStreamGrammar(t *testing.T) {
 			}
 		}
 		r := sample{stats: c.PrestoStats()}
+		dataPackets := r.stats.SentPackets - r.stats.PreludePackets
+		require.Equal(t, r.stats.SentInnerBytes+dataPackets*uint64(c.frameOverhead)+r.stats.PaddingBytes+r.stats.PreludeBytes, r.stats.SentWireBytes)
 		for _, w := range raw.output {
+			require.LessOrEqual(t, len(w), prestoWireMax)
 			r.lengths = append(r.lengths, len(w))
 		}
 		return r
 	}
-	for _, pair := range [][2]prestoVariant{{prestoStandard, prestoLite}, {prestoKMAC, prestoLiteKMAC}} {
+	pairs := [][2]prestoVariant{{prestoStandard, prestoLite}, {prestoKMAC, prestoLiteKMAC}}
+	if common.Available {
+		pairs = append(pairs, [2]prestoVariant{prestoAegis, prestoLiteAegis}, [2]prestoVariant{prestoAegisKMAC, prestoLiteAegisKMAC})
+	}
+	for _, pair := range pairs {
 		a, b := run(pair[0]), run(pair[1])
 		require.Equal(t, a.lengths, b.lengths)
 		require.Equal(t, a.stats.PaddingBytes, b.stats.PaddingBytes)
@@ -204,9 +212,22 @@ func TestLiteModeAuthentication(t *testing.T) {
 		v    prestoVariant
 		nf   bool
 	}
-	modes := []mode{{"presto", prestoStandard, false}, {"prestolite", prestoLite, false},
-		{"prestokmac", prestoKMAC, false}, {"prestolitekmac", prestoLiteKMAC, false},
-		{"netfront", prestoStandard, true}, {"netfrontlite", prestoLite, true}}
+	modes := []mode{
+		{"presto", prestoStandard, false},
+		{"prestolite", prestoLite, false},
+		{"prestokmac", prestoKMAC, false},
+		{"prestolitekmac", prestoLiteKMAC, false},
+		{"netfront", prestoStandard, true},
+		{"netfrontlite", prestoLite, true},
+	}
+	if common.Available {
+		modes = append(modes,
+			mode{"prestoaegis", prestoAegis, false},
+			mode{"prestoliteaegis", prestoLiteAegis, false},
+			mode{"prestoaegiskmac", prestoAegisKMAC, false},
+			mode{"prestoliteaegiskmac", prestoLiteAegisKMAC, false},
+		)
+	}
 	opts := NetFrontOptions{prestoTestPassword, []int{31011, 31012}}
 	key := func(m mode, server bool) []byte {
 		if !m.nf {
@@ -284,7 +305,7 @@ func TestLiteWireVectors(t *testing.T) {
 		require.NoError(t, err)
 		plain, err := rx.Open(nil, nonce, box, nil)
 		require.NoError(t, err)
-		h, body, err := decodePrestoHeader(plain)
+		h, body, err := decodePrestoHeader(plain, len(nonce))
 		require.NoError(t, err)
 		require.EqualValues(t, 42, h.message)
 		require.Equal(t, []byte("X"), body)
